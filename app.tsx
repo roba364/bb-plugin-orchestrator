@@ -36,6 +36,10 @@ import {
   type VoiceAvailability,
 } from "./card-parts";
 import { mountNavBadge } from "./nav-badge";
+import { TasksAppShell } from "./tracker/shell/app-shell.js";
+import { useTasksBadge } from "./tracker/shell/badge.js";
+import { TasksNavigationPanel } from "./tracker/shell/navigation-panel.js";
+import { requestNewTask } from "./tracker/shell/new-task-requests.js";
 import type {
   BoardCard,
   BoardLane,
@@ -1292,5 +1296,30 @@ export default definePluginApp((app) => {
     path: "inbox",
     component: CommandCenter,
     headerContent: CommandCenterHeader,
+  });
+
+  app.slots.navPanel({
+    id: "tasks",
+    title: "Tracker",
+    icon: "ListTodo",
+    path: "tasks",
+    component: TasksAppShell,
+    experimental_useBadge: useTasksBadge,
+  });
+  app.slots.experimental_tab({
+    context: { kind: "nav-panel", panelId: "tasks" },
+    availability: "fixed",
+    id: "navigation",
+    title: "Navigation",
+    icon: "ListTodo",
+    component: TasksNavigationPanel,
+    layout: "flush",
+  });
+  app.commands.register({
+    id: "new-task",
+    title: "New task",
+    defaultShortcut: { key: "c" },
+    experimental_keyScope: "pluginPage",
+    run: requestNewTask,
   });
 });

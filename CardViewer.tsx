@@ -125,13 +125,6 @@ function StopWorker({
   );
 }
 
-/**
- * Spin up a fresh architect thread for this card's task via chief-nav, for
- * when the existing worker has gone idle with its worktree already cleaned
- * up — nothing can wake it, so a comment or a re-review just sits there.
- * Two-step: this spends real agent time and a fresh worktree, never fired
- * by accident.
- */
 function WakeTask({
   cardId,
   rpc,

@@ -1,15 +1,10 @@
 /**
- * Spoken command grammar for the command center.
- *
  * Speech is not typing: people say the work first and the metadata last
  * ("bump the MCP SDK, high priority, dispatch"), and they do not pause for
  * commas reliably. So modifiers are only ever consumed from the EDGES of the
  * utterance — a whole comma segment that is nothing but a modifier, or a
  * trailing/leading phrase. A modifier word sitting inside the sentence stays
  * part of the title, which is what keeps "fix the urgent care banner" intact.
- *
- * Pure functions only: no plugin API, no DOM. Exercisable from the CLI with
- * `bb command-center voice-parse "<transcript>"`.
  */
 
 export interface VoiceProject {

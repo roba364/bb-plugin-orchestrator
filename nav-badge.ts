@@ -12,8 +12,8 @@
  * it survived; and matching the row by its label would fail once our own digits
  * are inside it, so the trailing count is stripped before comparing.
  */
-const PANEL_TITLE = "Command Center";
-const BADGE_ATTRIBUTE = "data-command-center-badge";
+const PANEL_TITLE = "Orchestrator";
+const BADGE_ATTRIBUTE = "data-orchestrator-badge";
 const POLL_MS = 8_000;
 
 function findNavRow(): HTMLElement | null {
@@ -34,7 +34,7 @@ function findNavRow(): HTMLElement | null {
 async function readCount(signal: AbortSignal): Promise<number | null> {
   try {
     const response = await fetch(
-      "/api/v1/plugins/command-center/rpc/attention",
+      "/api/v1/plugins/orchestrator/rpc/attention",
       {
         method: "POST",
         headers: { "content-type": "application/json" },

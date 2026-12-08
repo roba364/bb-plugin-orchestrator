@@ -757,6 +757,11 @@ export default async function plugin(bb: BbPluginApi) {
     // Which threads archiving this card archived, so unarchiving it can bring
     // them back rather than leaving them archived with no way back from here.
     `ALTER TABLE archived_cards ADD COLUMN thread_ids TEXT`,
+    `CREATE TABLE IF NOT EXISTS card_workers (
+       card_id TEXT NOT NULL,
+       thread_id TEXT NOT NULL,
+       PRIMARY KEY (card_id, thread_id)
+     )`,
   ]);
 
   function publish(): void {
@@ -1340,7 +1345,17 @@ export default async function plugin(bb: BbPluginApi) {
     throw new Error("no host is registered — connect a host before spawning a worktree worker");
   }
 
+  function cardWorkerIds(cardId: string): string[] {
+    return db
+      .prepare<[string], { thread_id: string }>(
+        `SELECT thread_id FROM card_workers WHERE card_id = ?`,
+      )
+      .all(cardId)
+      .map((row) => row.thread_id);
+  }
+
   async function spawnWorkerDirect(input: {
+    cardId: string;
     projectId: string;
     title: string;
     prompt: string;
@@ -1362,6 +1377,9 @@ export default async function plugin(bb: BbPluginApi) {
         : { type: "project-default" },
       prompt: input.prompt,
     });
+    db.prepare(
+      `INSERT INTO card_workers (card_id, thread_id) VALUES (?, ?)`,
+    ).run(input.cardId, thread.id);
     return { threadId: thread.id };
   }
 
@@ -1445,6 +1463,7 @@ export default async function plugin(bb: BbPluginApi) {
     }
     try {
       const { threadId } = await spawnWorkerDirect({
+        cardId: id,
         projectId,
         title: row.title,
         prompt: directDispatchBrief(row, projectName),
@@ -2758,8 +2777,6 @@ export default async function plugin(bb: BbPluginApi) {
         };
       }
 
-      const oldWorkers = await taskWorkers(task.id);
-
       let recentComments: string[] = [];
       // Comments a Captain added that never reached a live thread (the exact
       // "wake up" scenario) — notifiedCount stays 0 forever once written,
@@ -2807,10 +2824,12 @@ export default async function plugin(bb: BbPluginApi) {
         ...(recentComments.length > 0 ? recentComments : ["(no prior comments)"]),
       ].join("\n");
 
+      const oldThreadIds = cardWorkerIds(cardId);
       let newThreadId: string;
       try {
         const preferred = await dispatchPreferenceFor(task.key);
         const direct = await spawnWorkerDirect({
+          cardId,
           projectId,
           title: task.title,
           prompt: directWakeBrief(task, mission),
@@ -2861,18 +2880,14 @@ export default async function plugin(bb: BbPluginApi) {
         }
       }
 
-      // The old thread(s) are done being useful — archive them so the card
-      // stops showing a dead worker next to the live one, and so BB can
-      // reclaim their worktrees. Never touch the new thread just created.
-      const oldThreadIds = oldWorkers
-        .map((worker) => worker.threadId)
-        .filter((threadId) => threadId !== newThreadId);
-      if (oldThreadIds.length > 0) {
-        const archived = await Promise.all(oldThreadIds.map(archiveWorkerThread));
-        for (const result of archived) {
-          if (result.error !== null) {
-            bb.log.warn(`could not archive old worker ${result.threadId}: ${result.error}`);
-          }
+      const archived = await Promise.all(oldThreadIds.map(archiveWorkerThread));
+      for (const { threadId, error } of archived) {
+        if (error === null) {
+          db.prepare(
+            `DELETE FROM card_workers WHERE card_id = ? AND thread_id = ?`,
+          ).run(cardId, threadId);
+        } else {
+          bb.log.warn(`could not archive old worker ${threadId}: ${error}`);
         }
       }
 
@@ -2920,28 +2935,7 @@ export default async function plugin(bb: BbPluginApi) {
         dismissedQuestion = true;
       }
 
-      // Find whoever was actually working this card, so archiving it archives
-      // them too — cleaning up their worktree along with everything else, not
-      // just hiding the card while the thread and its checkout sit around.
-      let candidateThreadIds: string[] = [];
-      if (item !== undefined) {
-        if (item.thread_id !== null) candidateThreadIds = [item.thread_id];
-      } else {
-        const request = requestRow(cardId);
-        const taskId =
-          request !== undefined
-            ? request.task_key !== null
-              ? (await resolveTaskByKey(request.task_key))?.id ?? null
-              : null
-            : cardId; // an adopted task card: the id already is the task id.
-        if (taskId !== null) {
-          candidateThreadIds = (await taskWorkers(taskId)).map(
-            (worker) => worker.threadId,
-          );
-        }
-      }
-
-      const archived = await Promise.all(candidateThreadIds.map(archiveWorkerThread));
+      const archived = await Promise.all(cardWorkerIds(cardId).map(archiveWorkerThread));
       const archivedThreadIds = archived
         .filter((result) => result.error === null)
         .map((result) => result.threadId);

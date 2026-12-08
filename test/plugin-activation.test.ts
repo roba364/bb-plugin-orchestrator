@@ -99,3 +99,76 @@ test("dispatch spawns one worker with an orchestrator brief", async () => {
     prompt: expect.not.stringMatching(/command-center|chief|graph_studio/i),
   });
 });
+
+async function dispatchedCard(harness: Awaited<ReturnType<typeof activate>>) {
+  const task = { id: "task-1", key: "T-1", title: "Do X", status: "in_progress" };
+  const taskThreads = [{ threadId: "thr-original" }];
+  harness.sdk.stub("projects.list", () => [{ id: "proj-1", name: "Project One" }]);
+  harness.sdk.stub("plugins.callRpc", ({ method }: { method: string }) => {
+    switch (method) {
+      case "getTaskByKey":
+        return { task };
+      case "listTaskThreads":
+        return { taskThreads };
+      case "listComments":
+        return { comments: [] };
+      case "taskThreadsAttach":
+        taskThreads.push({ threadId: "thr-replacement" });
+        return { threadId: "thr-replacement" };
+      default:
+        throw new Error(`Unexpected Tasks RPC: ${method}`);
+    }
+  });
+  harness.sdk.stub("threads.spawn", () => ({ id: "thr-original" }));
+  harness.sdk.stub("threads.archive", () => undefined);
+  const { id } = rpcContract.addRequest.output.parse(
+    await harness.callRpc("addRequest", { title: task.title, projectId: "proj-1" }),
+  );
+  expect(await harness.callRpc("dispatchRequest", { id })).toMatchObject({ ok: true, threadId: "thr-original" });
+  expect(await harness.runCli(["ack", id, "--task-key", task.key])).toMatchObject({ exitCode: 0 });
+  harness.sdk.stub("threads.spawn", () => ({ id: "thr-replacement" }));
+  return { cardId: id, taskThreads };
+}
+
+test("wake archives the previous Orchestrator worker and leaves the foreign task thread alone", async () => {
+  const harness = await activate();
+  const { cardId, taskThreads } = await dispatchedCard(harness);
+  taskThreads.push({ threadId: "thr-external" });
+
+  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr-replacement" });
+  expect(harness.sdk.callsTo("threads.archive")).toMatchObject([
+    [{ threadId: "thr-original" }],
+  ]);
+});
+
+test("archive only archives the Orchestrator worker spawned by wake", async () => {
+  const harness = await activate();
+  const { cardId, taskThreads } = await dispatchedCard(harness);
+  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr-replacement" });
+  taskThreads.push({ threadId: "thr-external" });
+
+  const callsAfterWake = harness.sdk.callsTo("threads.archive").length;
+  expect(await harness.callRpc("archiveCard", { cardId })).toMatchObject({
+    ok: true,
+    archivedThreadIds: ["thr-replacement"],
+  });
+  expect(harness.sdk.callsTo("threads.archive").slice(callsAfterWake)).toMatchObject([
+    [{ threadId: "thr-replacement" }],
+  ]);
+});
+
+test("archiving a standalone question dismisses it and leaves the asking thread alone", async () => {
+  const harness = await activate();
+  harness.sdk.stub("threads.archive", () => undefined);
+  const result = await harness.runCli([
+    "ask", "--task", "T-1", "--question", "Ship it?", "--ask-thread", "thr-external", "--json",
+  ]);
+  expect(result.exitCode).toBe(0);
+  const { id } = JSON.parse(result.stdout);
+  expect(await harness.callRpc("archiveCard", { cardId: id })).toMatchObject({
+    ok: true,
+    dismissedQuestion: true,
+    archivedThreadIds: [],
+  });
+  expect(harness.sdk.callsTo("threads.archive")).toEqual([]);
+});

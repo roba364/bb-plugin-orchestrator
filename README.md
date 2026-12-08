@@ -73,23 +73,13 @@ reading view). The card record itself is **local to this plugin** — it never
 rewrites a BB task's status — and reversible from `Archived` at the foot of the
 board.
 
-Archiving a card also archives whoever was working it:
-
-- A request or an adopted task archives every worker thread attached to its BB
-  task (via the Tasks plugin's own thread list).
-- A bare question archives the thread that asked it.
-
-Each of those goes through `bb.sdk.threads.archive`, the same cascade BB's own
-UI uses — so when a thread's worktree environment has no other live thread
-left in it, the host cleans it up (worktree included) on its own, within the
-normal archive grace window. This plugin does not reimplement that cleanup; it
-only decides which threads belong to the card being archived.
+Archiving a card also archives the workers Orchestrator started for that card.
+Waking a card archives its previous Orchestrator workers after starting the
+replacement. BB handles worktree cleanup through its normal archive process.
 
 The card still archives if some threads fail to archive. A toast names those threads.
 
-Archiving a **question** additionally dismisses it — the card was hiding an
-agent still waiting on you, so leaving it silently would block that agent
-forever; dismissing tells the asker to proceed.
+Archiving a **question** dismisses it so the asking thread can continue.
 
 ## Shortcuts
 

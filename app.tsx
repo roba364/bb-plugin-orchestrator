@@ -80,11 +80,9 @@ function useCommandCenter(rpc: Rpc) {
   const [board, setBoard] = React.useState<{
     cards: BoardCard[];
     tasksError: string | null;
-    tasksMissing: boolean;
   }>({
     cards: [],
     tasksError: null,
-    tasksMissing: false,
   });
   const [isLoading, setLoading] = React.useState(true);
 
@@ -1010,7 +1008,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
   const [pendingDispatch, setPendingDispatch] = React.useState<BoardCard | null>(
     null,
   );
-  const [installingTasks, setInstallingTasks] = React.useState(false);
 
   // The reading view owns a route, so a card is deep-linkable and browser back
   // returns to the board.
@@ -1110,30 +1107,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
           {board.tasksError !== null ? (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
               <p className="flex-1">{board.tasksError}</p>
-              {board.tasksMissing ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={installingTasks}
-                  onClick={() => {
-                    setInstallingTasks(true);
-                    void rpc
-                      .call("installTasksPlugin")
-                      .then((result) => {
-                        if (result.ok) {
-                          toast.success("Installed the Tasks plugin");
-                          void refresh();
-                        } else {
-                          toast.error(result.error ?? "Could not install the Tasks plugin");
-                        }
-                      })
-                      .catch((error: unknown) => toast.error(String(error)))
-                      .finally(() => setInstallingTasks(false));
-                  }}
-                >
-                  {installingTasks ? "Installing…" : "Install Tasks"}
-                </Button>
-              ) : null}
             </div>
           ) : null}
 

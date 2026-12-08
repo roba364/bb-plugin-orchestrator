@@ -101,78 +101,89 @@ test("dispatch spawns one worker with an orchestrator brief", async () => {
 });
 
 async function dispatchedCard(harness: Awaited<ReturnType<typeof activate>>) {
-  const task = { id: "task-1", key: "T-1", title: "Do X", status: "in_progress" };
-  const taskThreads = [{ threadId: "thr-original" }];
+  const task = { title: "Do X", key: "T-1" };
   harness.sdk.stub("projects.list", () => [{ id: "proj-1", name: "Project One" }]);
-  harness.sdk.stub("plugins.callRpc", ({ method }: { method: string }) => {
-    switch (method) {
-      case "getTaskByKey":
-        return { task };
-      case "listTaskThreads":
-        return { taskThreads };
-      case "listComments":
-        return { comments: [] };
-      case "taskThreadsAttach":
-        taskThreads.push({ threadId: "thr-replacement" });
-        return { threadId: "thr-replacement" };
-      default:
-        throw new Error(`Unexpected Tasks RPC: ${method}`);
-    }
-  });
-  harness.sdk.stub("threads.spawn", () => ({ id: "thr-original" }));
+  for (const argv of [
+    ["task", "project", "create", "--name", "Tasks", "--prefix", "T"],
+    ["task", "create", "--project", "T", "--title", task.title],
+    ["task", "update", task.key, "--status", "in_progress"],
+  ]) {
+    expect(await harness.runCli(argv)).toMatchObject({ exitCode: 0 });
+  }
+  harness.sdk.stub("threads.get", ({ threadId }: { threadId: string }) => ({
+    id: threadId,
+    title: threadId,
+    titleFallback: null,
+    providerId: "claude-code",
+    status: "idle",
+    environmentId: null,
+    deletedAt: null,
+  }));
+  harness.sdk.stub("threads.spawn", () => ({ id: "thr_original" }));
   harness.sdk.stub("threads.archive", () => undefined);
   const { id } = rpcContract.addRequest.output.parse(
     await harness.callRpc("addRequest", { title: task.title, projectId: "proj-1" }),
   );
-  expect(await harness.callRpc("dispatchRequest", { id })).toMatchObject({ ok: true, threadId: "thr-original" });
+  expect(await harness.callRpc("dispatchRequest", { id })).toMatchObject({ ok: true, threadId: "thr_original" });
   expect(await harness.runCli(["ack", id, "--task-key", task.key])).toMatchObject({ exitCode: 0 });
-  harness.sdk.stub("threads.spawn", () => ({ id: "thr-replacement" }));
-  return { cardId: id, taskThreads };
+  expect(await harness.runCli(["task", "attach", task.key, "--thread", "thr_original"])).toMatchObject({ exitCode: 0 });
+  harness.sdk.stub("threads.spawn", () => ({ id: "thr_replacement" }));
+  return { cardId: id, taskKey: task.key };
+}
+
+async function attachThread(harness: Awaited<ReturnType<typeof activate>>, taskKey: string, threadId: string) {
+  expect(await harness.runCli(["task", "attach", taskKey, "--thread", threadId])).toMatchObject({ exitCode: 0 });
+}
+
+async function detachThread(harness: Awaited<ReturnType<typeof activate>>, taskKey: string, threadId: string) {
+  expect(await harness.runCli(["task", "detach", taskKey, "--thread", threadId])).toMatchObject({ exitCode: 0 });
 }
 
 test("wake archives the previous Orchestrator worker and leaves the foreign task thread alone", async () => {
   const harness = await activate();
-  const { cardId, taskThreads } = await dispatchedCard(harness);
-  taskThreads.push({ threadId: "thr-external" });
+  const { cardId, taskKey } = await dispatchedCard(harness);
+  await attachThread(harness, taskKey, "thr_external");
 
-  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr-replacement" });
+  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr_replacement" });
   expect(harness.sdk.callsTo("threads.archive")).toMatchObject([
-    [{ threadId: "thr-original" }],
+    [{ threadId: "thr_original" }],
   ]);
 });
 
 test("archive only archives the Orchestrator worker spawned by wake", async () => {
   const harness = await activate();
-  const { cardId, taskThreads } = await dispatchedCard(harness);
-  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr-replacement" });
-  taskThreads.push({ threadId: "thr-external" });
+  const { cardId, taskKey } = await dispatchedCard(harness);
+  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({ ok: true, threadId: "thr_replacement" });
+  await attachThread(harness, taskKey, "thr_external");
 
   const callsAfterWake = harness.sdk.callsTo("threads.archive").length;
   expect(await harness.callRpc("archiveCard", { cardId })).toMatchObject({
     ok: true,
-    archivedThreadIds: ["thr-replacement"],
+    archivedThreadIds: ["thr_replacement"],
   });
   expect(harness.sdk.callsTo("threads.archive").slice(callsAfterWake)).toMatchObject([
-    [{ threadId: "thr-replacement" }],
+    [{ threadId: "thr_replacement" }],
   ]);
 });
 
 test("wake leaves a detached Orchestrator worker alone", async () => {
   const harness = await activate();
-  const { cardId, taskThreads } = await dispatchedCard(harness);
-  taskThreads.splice(0, 1, { threadId: "thr-external" });
+  const { cardId, taskKey } = await dispatchedCard(harness);
+  await detachThread(harness, taskKey, "thr_original");
+  await attachThread(harness, taskKey, "thr_external");
 
   expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({
     ok: true,
-    threadId: "thr-replacement",
+    threadId: "thr_replacement",
   });
   expect(harness.sdk.callsTo("threads.archive")).toEqual([]);
 });
 
 test("archive leaves a detached Orchestrator worker alone", async () => {
   const harness = await activate();
-  const { cardId, taskThreads } = await dispatchedCard(harness);
-  taskThreads.splice(0, 1, { threadId: "thr-external" });
+  const { cardId, taskKey } = await dispatchedCard(harness);
+  await detachThread(harness, taskKey, "thr_original");
+  await attachThread(harness, taskKey, "thr_external");
 
   expect(await harness.callRpc("archiveCard", { cardId })).toMatchObject({
     ok: true,
@@ -185,7 +196,7 @@ test("archiving a standalone question dismisses it and leaves the asking thread 
   const harness = await activate();
   harness.sdk.stub("threads.archive", () => undefined);
   const result = await harness.runCli([
-    "ask", "--task", "T-1", "--question", "Ship it?", "--ask-thread", "thr-external", "--json",
+    "ask", "--task", "T-1", "--question", "Ship it?", "--ask-thread", "thr_external", "--json",
   ]);
   expect(result.exitCode).toBe(0);
   const { id } = JSON.parse(result.stdout);

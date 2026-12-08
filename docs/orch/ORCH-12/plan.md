@@ -19,7 +19,7 @@ scope:
   - test/**
 seams:
   - "seam 1 — SDK testing host: test/plugin-activation.test.ts активирует server.ts через createFakePluginHost({ pluginId: 'orchestrator' }) из @get-bb/plugin-sdk/testing и проверяет регистрации (tools, CLI, RPC, configure) и поведение (Needs you, review lane, dispatch-бриф)"
-  - "guard — test/no-graph-studio.test.ts: сканирует исходники плагина и падает на любое упоминание Graph Studio или Chief-org"
+  - "guard — test/no-graph-studio.test.ts: сканирует кодовый набор (*.ts, *.tsx, package.json, skills/**; без node_modules, dist, docs, test; README не входит) и падает на любое упоминание Graph Studio или Chief-org API"
   - "manifest — test/manifest.test.ts: package.json даёт plugin id orchestrator и не объявляет skills"
 acceptance:
   - criterion: "Репо плагина создано отдельно от рабочего Command Center, plugin id `orchestrator`."
@@ -27,7 +27,7 @@ acceptance:
   - criterion: "Тест через SDK testing host активирует плагин и подтверждает, что ни одного tool с префиксом `chief_` нет."
     proof: "test/plugin-activation.test.ts › 'registers no chief_ tools': harness.inspection.registrations.agentTools не содержит имён, начинающихся с chief_. До удаления кода тест красный (сейчас регистрируются chief_project_chief, chief_handoff, chief_roster), после — зелёный."
   - criterion: "В коде не осталось вызовов Graph Studio."
-    proof: "test/no-graph-studio.test.ts зелёный и ручной grep из раздела «Проверка» возвращает пусто."
+    proof: "test/no-graph-studio.test.ts зелёный и первый grep шага 5 (тот же кодовый набор, что сканирует тест) возвращает пусто."
   - criterion: "Тесты и typecheck зелёные."
     proof: "`~/.codex/shared/bin/heavy npm test` и `~/.codex/shared/bin/heavy npm run typecheck` — exit 0; вывод приложить к отчёту."
   - criterion: "`bb plugin list` показывает `orchestrator` running, рабочий `command-center` тоже running."
@@ -102,9 +102,11 @@ out_of_scope:
 
 **app.tsx**: импорт `ChiefNav*`, весь раздел `// ---- chief` (~1371–конец: `ChiefState`, `EMPTY_CHIEF_STATE`, `StatusDot` (если больше нигде не используется), `useChiefState`, `ChiefPanel`, `ChiefHeader`), `app.slots.navPanel({ id: "chief" })`, селектор workflow в композере (`workflows`, `workflowName`, `call("workflows")`), баннер `board.chiefError`, поля `chiefThreadId/chiefError` в состоянии, тексты «Chief» в UI («Dispatch to Chief» → «Dispatch»). `chiefThreadId` карточки → `threadId`.
 
-**CardViewer.tsx:129**, **lib/card-status.ts:4**, **lib/voice-command.ts:2,12**, **hooks/useVoiceCapture.ts:2**: строки комментариев с Chief / Graph Studio / command center удалить (не переписывать). Регексы фраз в `lib/voice-command.ts` не трогать.
+**Комментарии в оставшемся коде**: каждый комментарий в кодовом наборе (см. шаг 5), где встречается Chief, architect, handoff, workflow, Graph Studio или command center, удалить (не переписывать). Известные места: server.ts ~2–16, 304, 412, 454–455, 493, 587, 926–927, 2059–2067, 2788, 4108; app.tsx 228, 1049–1050, 1065, 1131; CardViewer.tsx:129; lib/card-status.ts:4; lib/voice-command.ts:2,12; hooks/useVoiceCapture.ts:2. Регексы фраз в `lib/voice-command.ts` не трогать.
 
-**README.md**: заголовок `bb-plugin-orchestrator`, вступление (доска + Needs you + review lane, форк Command Center, Chief удалён), все `bb command-center` → `bb orchestrator`, удалить абзацы про Chief, `chief_handoff`, workflow и «Never archive Chief's own thread», в таблице шорткатов «Dispatch to Chief» → «Dispatch». Скриншоты не трогать.
+**Хвосты workflow в requests**: поле `RequestRow.workflow_name`, параметр `workflowName` у внутреннего `addRequest(...)`, колонка `workflow_name` в его INSERT, передача `workflowName` в handlers `addRequest`/`updateRequest`.
+
+**README.md** (это документация, кодовые grep'и и тест-сторож его не сканируют; для него своя проверка в шаге 5): заголовок `bb-plugin-orchestrator`, вступление (доска + Needs you + review lane, форк Command Center, Chief удалён), все `bb command-center` → `bb orchestrator`, удалить абзацы про Chief, `chief_handoff`, workflow и «Never archive Chief's own thread», в таблице шорткатов «Dispatch to Chief» → «Dispatch». Скриншоты не трогать.
 
 **Что остаётся работать**: доска (Queue → In progress → In review → Done), лейн Needs you (`ask`, `list`, `answer`, `dismiss`, `snooze`, доставка ответов `deliver-answers`), review lane (`review`, `ready`), очередь и прямой dispatch/wake, архив карточек, голос, harness-селектор, `notify-watch`.
 
@@ -124,11 +126,11 @@ npm install --save-dev vitest cron-parser
 2. `gives threads no plugin tools or skills`: `registrations.agentTools` пуст и `registrations.agentConfigurationProvider === null`. **Красный сейчас.**
 3. `registers the orchestrator CLI without chief`: `registrations.cli?.name === "orchestrator"`, среди `commands` нет `chief`, ни один `usage` не содержит `command-center`. **Красный сейчас.**
 4. `exposes no Chief RPC and keeps the board`: `rpcMethods` не содержит ни одного из `workflows, state, ensureChief, adoptChief, setRetired, dispatchPreference` и содержит `board, list, answer, dismiss, snooze, attention, moveCard, addRequest, dispatchRequest, wakeTask, archiveCard`. **Красный сейчас.**
-5. `ask lands in Needs you`: `runCli(["ask", "--task", "T-1", "--question", "Ship it?"])` → exitCode 0; `callRpc("attention")` → `needsYou: 1`; в `callRpc("board")` карточка с этим вопросом в лейне `needs_you`. Страховка: зелёный до и после.
+5. `ask lands in Needs you`: `runCli(["ask", "--task", "T-1", "--question", "Ship it?"])` → exitCode 0; `callRpc("attention").needsYou` вырос на 1 относительно значения до `ask`; в `callRpc("board")` карточка с этим вопросом в лейне `needs_you`. Страховка: зелёный до и после.
 6. `review lands in the review lane`: `runCli(["review", "--task", "T-1", "--question", "Look", "--url", "https://example.com/pr/1"])` → карточка в лейне `in_review`. Страховка: зелёный до и после.
 7. `dispatch spawns one worker with an orchestrator brief`: стабы `harness.sdk.stub("projects.list", …)` и `harness.sdk.stub("threads.spawn", …)` (вернуть `{ id: "thr-worker" }`, при нехватке полей — `makeThreadResponse`). `callRpc("addRequest", { title: "Do X", projectId: "proj-1" })`, затем `callRpc("dispatchRequest", { id })` → `ok: true, threadId: "thr-worker"`. `sdk.callsTo("threads.spawn")` — ровно один вызов, его `prompt` содержит `bb orchestrator ack` и не содержит `command-center`, `chief`, `graph_studio`. **Красный сейчас** (бриф содержит `bb command-center`). Если SDK-путь стаба отличается, взять его из `FakeSdkOverrides` в `bundled-types/bb-plugin-sdk-testing.d.ts`.
 
-`test/no-graph-studio.test.ts`: рекурсивно читает `*.ts`, `*.tsx`, `*.md`, `package.json` из корня репо, кроме `node_modules`, `dist`, `docs`, `test`. Ожидает, что нет совпадений с `/graph[-_ ]?studio|graphstudio|graph_studio|chief_(handoff|roster|project_chief)|ensure(Project)?Chief|\bhandoff\b/i`. Регекс собрать так, чтобы сам тест не попадал в скан (`test/` исключён). **Красный сейчас.**
+`test/no-graph-studio.test.ts`: рекурсивно читает **кодовый набор**: `*.ts`, `*.tsx`, `package.json` и всё под `skills/`, кроме каталогов `node_modules`, `dist`, `docs`, `test`. README и прочие `*.md` вне `skills/` не входят. Ожидает, что нет совпадений с `/graph[-_ ]?studio|graphstudio|graph_studio|chief_(handoff|roster|project_chief)|ensure(Project)?Chief|\bhandoff\b/i`. Литералы живут в самом тесте, но `test/` исключён из скана, поэтому тест себя не ловит. Набор файлов совпадает с grep'ами шага 5. **Красный сейчас.**
 
 `test/manifest.test.ts`: `package.json` → `name === "bb-plugin-orchestrator"`, `bb.name === "Orchestrator"`, `bb.skills` отсутствует, каталога `skills/` нет (или он пуст), `scripts.test` и `scripts.typecheck` заданы. **Красный сейчас.**
 
@@ -138,7 +140,7 @@ npm install --save-dev vitest cron-parser
 По разделу «Что удаляется»: сначала server.ts (контракт → handlers → блок chief → tools/configure → dispatch/wake → CLI → settings → миграции), потом app.tsx, nav-badge.ts, мелкие файлы, skills/, README. Новых комментариев не добавлять.
 
 ### 3. Переименование
-По таблице «Что переименовать».
+По таблице «Что переименовать». После смены `name` в package.json выполнить `npm install`, чтобы `package-lock.json` получил новое имя (шаг 0 запускался ещё со старым).
 
 ### 4. Зелёный прогон
 ```sh
@@ -148,15 +150,18 @@ npm install --save-dev vitest cron-parser
 Оба exit 0.
 
 ### 5. Проверка (механическая)
-Всё из корня checkout'а; ожидание — пустой вывод у каждой команды:
+Из корня checkout'а. Кодовый набор — те же файлы, что сканирует `test/no-graph-studio.test.ts`: `*.ts`, `*.tsx`, `package.json`, `skills/**`, без `node_modules`, `dist`, `docs`, `test`. README и `docs/` в кодовые проверки не входят: README по плану называет Command Center и сообщает об удалении Chief, `test/` содержит литералы-образцы.
 ```sh
-rg -n -i -e 'graph[-_ ]?studio' -e 'graphstudio' -e 'graph_studio' --glob '!node_modules' --glob '!docs/**' .
-rg -n -i -e 'chief' -e 'architect' -e 'handoff' server.ts app.tsx nav-badge.ts card-parts.tsx CardViewer.tsx lib hooks components package.json README.md --glob '!lib/voice-command.ts'
-rg -n -i 'workflow' server.ts app.tsx nav-badge.ts card-parts.tsx CardViewer.tsx README.md | rg -v 'icon: "Workflow"'
-rg -n -i -e 'command[- ]center' -e 'bb-plugin-command-center' --glob '!node_modules' --glob '!docs/**' --glob '!test/**' .
+CODE=(-g '*.ts' -g '*.tsx' -g 'package.json' -g 'skills/**' -g '!node_modules/**' -g '!dist/**' -g '!docs/**' -g '!test/**')
+rg -n -i -e 'graph[-_ ]?studio' -e 'graphstudio' -e 'graph_studio' "${CODE[@]}" .
+rg -n -i -e 'chief' -e 'architect' -e 'handoff' "${CODE[@]}" -g '!lib/voice-command.ts' .
+rg -n -i 'workflow' "${CODE[@]}" -g '!components/ui/icon.tsx' . | rg -v -e 'icon: "Workflow"' -e '"icon": "Workflow"'
+rg -n -i -e 'command[- ]center' "${CODE[@]}" .
+rg -n 'command-center' package-lock.json
+rg -n -e 'bb command-center' -e 'chief_' -e 'graph_studio' README.md
 ls skills 2>/dev/null
 ```
-Совпадения в `lib/voice-command.ts` (фразы голоса) и `components/ui/icon.tsx` (`WorkflowCircle03Icon`) допустимы.
+Ожидание: пустой вывод у каждой команды. Исключения сделаны осознанно: `lib/voice-command.ts` (голосовые фразы «send to chief» остаются синонимами dispatch, out of scope) и `components/ui/icon.tsx` (`WorkflowCircle03Icon` — имя иконки). Идентификаторы `CommandCenter`/`CommandCenterHeader` под `command[- ]center` не попадают и остаются.
 
 ### 6. Установка рядом с command-center
 ```sh

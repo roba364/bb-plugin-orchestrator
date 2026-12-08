@@ -157,6 +157,30 @@ test("archive only archives the Orchestrator worker spawned by wake", async () =
   ]);
 });
 
+test("wake leaves a detached Orchestrator worker alone", async () => {
+  const harness = await activate();
+  const { cardId, taskThreads } = await dispatchedCard(harness);
+  taskThreads.splice(0, 1, { threadId: "thr-external" });
+
+  expect(await harness.callRpc("wakeTask", { cardId })).toMatchObject({
+    ok: true,
+    threadId: "thr-replacement",
+  });
+  expect(harness.sdk.callsTo("threads.archive")).toEqual([]);
+});
+
+test("archive leaves a detached Orchestrator worker alone", async () => {
+  const harness = await activate();
+  const { cardId, taskThreads } = await dispatchedCard(harness);
+  taskThreads.splice(0, 1, { threadId: "thr-external" });
+
+  expect(await harness.callRpc("archiveCard", { cardId })).toMatchObject({
+    ok: true,
+    archivedThreadIds: [],
+  });
+  expect(harness.sdk.callsTo("threads.archive")).toEqual([]);
+});
+
 test("archiving a standalone question dismisses it and leaves the asking thread alone", async () => {
   const harness = await activate();
   harness.sdk.stub("threads.archive", () => undefined);

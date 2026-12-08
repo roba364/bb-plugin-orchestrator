@@ -1590,6 +1590,12 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
+  async function attachedWorkerIds(taskId: string, workerIds: string[]): Promise<string[]> {
+    if (workerIds.length === 0) return [];
+    const attached = new Set((await taskWorkers(taskId)).map((worker) => worker.threadId));
+    return workerIds.filter((threadId) => attached.has(threadId));
+  }
+
   interface PullRequestLookup {
     pullRequests: {
       url: string;
@@ -2880,7 +2886,8 @@ export default async function plugin(bb: BbPluginApi) {
         }
       }
 
-      const archived = await Promise.all(oldThreadIds.map(archiveWorkerThread));
+      const attachedOldThreadIds = await attachedWorkerIds(task.id, oldThreadIds);
+      const archived = await Promise.all(attachedOldThreadIds.map(archiveWorkerThread));
       for (const { threadId, error } of archived) {
         if (error === null) {
           db.prepare(
@@ -2935,7 +2942,17 @@ export default async function plugin(bb: BbPluginApi) {
         dismissedQuestion = true;
       }
 
-      const archived = await Promise.all(cardWorkerIds(cardId).map(archiveWorkerThread));
+      let workerIds = cardWorkerIds(cardId);
+      if (workerIds.length > 0) {
+        const request = requestRow(cardId);
+        if (request === undefined) {
+          workerIds = await attachedWorkerIds(cardId, workerIds);
+        } else if (request.task_key !== null) {
+          const task = await resolveTaskByKey(request.task_key);
+          workerIds = task === null ? [] : await attachedWorkerIds(task.id, workerIds);
+        }
+      }
+      const archived = await Promise.all(workerIds.map(archiveWorkerThread));
       const archivedThreadIds = archived
         .filter((result) => result.error === null)
         .map((result) => result.threadId);

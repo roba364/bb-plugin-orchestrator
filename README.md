@@ -75,7 +75,9 @@ board.
 
 Archiving a card also archives the workers Orchestrator started for that card.
 Waking a card archives its previous Orchestrator workers after starting the
-replacement. BB handles worktree cleanup through its normal archive process.
+replacement. For cards linked to a task, both actions archive only workers
+still attached to that task in BB Tasks. BB handles worktree cleanup through
+its normal archive process.
 
 The card still archives if some threads fail to archive. A toast names those threads.
 

@@ -7,7 +7,8 @@
     "jsx": "react-jsx",
     "lib": [
       "ES2022",
-      "DOM"
+      "DOM",
+      "DOM.Iterable"
     ],
     "types": [
       "node"
@@ -15,10 +16,22 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@tracker-ui/components/ui/icon": [
+        "./tracker/vendor/plugin-registry/flavors/components/ui/icon.tsx"
+      ],
+      "@tracker-ui/*": [
+        "./tracker/vendor/shared-ui/src/*"
+      ],
+      "@bb/domain": [
+        "./tracker/vendor/domain/src/index.ts"
+      ],
+      "@bb/domain/machine-icon": [
+        "./tracker/vendor/domain/src/machine-icon.ts"
       ]
     },
     "noEmit": true,
-    "skipLibCheck": false
+    "skipLibCheck": true
   },
   "include": [
     "server.ts",
@@ -26,6 +39,7 @@
     "components",
     "lib",
     "hooks",
-    "test"
+    "test",
+    "tracker"
   ]
 }

@@ -26,6 +26,7 @@ import {
 } from "../shared/contract";
 import { truncateToWidth } from "../shared/text-measure";
 import { delegationRpcContract } from "./contract";
+import { tasksCliCommand } from "../shared/cli-name";
 
 const MAX_DELEGATED_THREAD_TITLE_WIDTH = 120;
 const SYSTEM_AUTHOR_NAME = "Tasks";
@@ -82,7 +83,7 @@ function formatAttachments(
     .map(
       (attachment) =>
         `- ${attachment.fileName} · ${attachment.id}\n` +
-        `  Fetch with: bb tasks attachment get ${attachment.id} --out <path>`,
+        `  Fetch with: ${tasksCliCommand()} attachment get ${attachment.id} --out <path>`,
     )
     .join("\n");
 }
@@ -113,7 +114,7 @@ export function buildSeedPrompt(input: SeedPromptInput): string {
     markdownSection("Recent comments", formatComments(input.recentComments)),
     markdownSection(
       "Report-back contract",
-      `You are working on task ${input.task.key}. Use the bb tasks CLI: comment substantive updates (bb tasks comment ${input.task.key} --body ...), attach result artifacts, set status when done (bb tasks update ${input.task.key} --status in_review) or explain blockage in a comment. Your thread is already attached to the task.`,
+      `You are working on task ${input.task.key}. Use the ${tasksCliCommand()} CLI: comment substantive updates (${tasksCliCommand()} comment ${input.task.key} --body ...), attach result artifacts, set status when done (${tasksCliCommand()} update ${input.task.key} --status in_review) or explain blockage in a comment. Your thread is already attached to the task.`,
     ),
   ];
 

@@ -7,6 +7,7 @@ import {
   type BbPluginApi,
   type PluginCliContext,
   type PluginCliResult,
+  type PluginCliSpec,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
@@ -49,6 +50,7 @@ import {
 import { bytes, detail, oneLine, table } from "./format";
 import { allocatePrefix } from "./prefix";
 import { seedDemo } from "./seed";
+import { tasksCliCommand } from "../shared/cli-name";
 
 const TASK_KEY_PATTERN = /^([A-Z][A-Z0-9]{0,9})-(\d+)$/;
 const BB_PROJECT_ID_PATTERN = /^proj_[A-Za-z0-9_-]+$/;
@@ -73,13 +75,17 @@ const MACHINE_OPTION = {
 const PROJECT_OPTION = {
   type: "string",
   placeholder: "prefix-or-id",
-  description:
-    "Tracker project prefix or id such as ABC, never a bb project id (proj_...); run bb tasks project list",
+  get description() {
+    return "Tracker project prefix or id such as ABC, never a bb project id (proj_...); run " + tasksCliCommand() + " project list";
+  },
 } as const;
 
 const REQUIRED_PROJECT_OPTION = {
-  ...PROJECT_OPTION,
-  description: `${PROJECT_OPTION.description} (required)`,
+  type: PROJECT_OPTION.type,
+  placeholder: PROJECT_OPTION.placeholder,
+  get description() {
+    return `${PROJECT_OPTION.description} (required)`;
+  },
 } as const;
 
 const KEY_POSITIONAL = {
@@ -283,7 +289,7 @@ function bbProjectIdHint(
   if (linked.length === 1 && first) {
     return `${address} is a bb project id; its tracker project is ${first.prefix} — re-run with --project ${first.prefix}`;
   }
-  return `${address} is a bb project id, but --project takes a tracker project prefix or id; run bb tasks project list`;
+  return `${address} is a bb project id, but --project takes a tracker project prefix or id; run ${tasksCliCommand()} project list`;
 }
 
 async function resolveProject(
@@ -327,7 +333,7 @@ async function defaultProject(
   );
   if (matches.length === 0) {
     throw new CliError(
-      `no tracker project is linked to BB project ${ctx.projectId}; pass --project or link one with bb tasks project update`,
+      `no tracker project is linked to BB project ${ctx.projectId}; pass --project or link one with ${tasksCliCommand()} project update`,
       { code: "project_not_linked" },
     );
   }
@@ -367,7 +373,7 @@ async function requiredProject(
     code: "missing_required",
     hint: suggestion
       ? `this thread's bb project ${ctx.projectId} is linked to tracker project ${suggestion.prefix}; re-run with --project ${suggestion.prefix}`
-      : "pass a tracker project prefix or id; run bb tasks project list to see them",
+      : "pass a tracker project prefix or id; run " + tasksCliCommand() + " project list to see them",
   });
 }
 
@@ -655,7 +661,7 @@ function groupCommand(
     description: [
       "Subcommands:",
       ...subcommands.map(
-        ([name, text]) => `  bb tasks ${group} ${name.padEnd(width)}  ${text}`,
+        ([name, text]) => `  ${tasksCliCommand()} ${group} ${name.padEnd(width)}  ${text}`,
       ),
     ].join("\n"),
     positionals: [
@@ -671,20 +677,19 @@ function groupCommand(
       if (subcommand === undefined) return { exitCode: 1, stdout: input.help };
       throw new CliError(`unknown command: ${group} ${subcommand}`, {
         code: "unknown_command",
-        hint: `run bb tasks ${group} --help for its subcommands`,
+        hint: `run ${tasksCliCommand()} ${group} --help for its subcommands`,
       });
     },
   });
 }
 
-export function registerTasksCli(
+export function tasksCliSpec(
   bb: BbPluginApi,
   store: TasksApiStore,
   status: PluginStatus,
-): void {
+): PluginCliSpec {
   const domain = registerHandlers(bb, store);
-  bb.cli.register(
-    defineCli({
+  return {
       name: "tasks",
       summary:
         "Create and manage task-tracker projects, tasks, labels, and comments",
@@ -694,7 +699,7 @@ export function registerTasksCli(
         status: cliCommand({
           summary: "Show the Tasks plugin name and version",
           description:
-            "Plugin health only. To filter tasks by workflow status run bb tasks list --status <status>; to change one run bb tasks update <key-or-id> --status <status>.",
+            "Plugin health only. To filter tasks by workflow status run " + tasksCliCommand() + " list --status <status>; to change one run " + tasksCliCommand() + " update <key-or-id> --status <status>.",
           options: { json: JSON_OPTION },
           run(input) {
             return {
@@ -1315,7 +1320,7 @@ export function registerTasksCli(
                     ),
                     ...failedAttachments.map(
                       (entry) =>
-                        `Retry with: bb tasks attachment add ${task.key} --file ${entry.path}`,
+                        `Retry with: ${tasksCliCommand()} attachment add ${task.key} --file ${entry.path}`,
                     ),
                   ].join("\n");
               if (failedAttachments.length === 0) return stdout;
@@ -2114,7 +2119,7 @@ export function registerTasksCli(
           positionals: [
             {
               name: "attachment-id",
-              description: "Attachment ULID from bb tasks attachment list",
+              description: "Attachment ULID from " + tasksCliCommand() + " attachment list",
               required: true,
             },
           ],
@@ -2196,7 +2201,7 @@ export function registerTasksCli(
           positionals: [
             {
               name: "attachment-id",
-              description: "Attachment ULID from bb tasks attachment list",
+              description: "Attachment ULID from " + tasksCliCommand() + " attachment list",
               required: true,
             },
           ],
@@ -2592,7 +2597,7 @@ export function registerTasksCli(
               required: true,
               placeholder: "name-or-id",
               description:
-                "Dispatch preset name or id; run bb tasks preset list to see them",
+                "Dispatch preset name or id; run " + tasksCliCommand() + " preset list to see them",
             },
             instructions: {
               type: "string",
@@ -2772,6 +2777,13 @@ export function registerTasksCli(
           },
         }),
       },
-    }),
-  );
+  };
+}
+
+export function registerTasksCli(
+  bb: BbPluginApi,
+  store: TasksApiStore,
+  status: PluginStatus,
+): void {
+  bb.cli.register(defineCli(tasksCliSpec(bb, store, status)));
 }

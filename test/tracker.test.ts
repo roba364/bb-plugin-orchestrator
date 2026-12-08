@@ -55,7 +55,7 @@ test("epic subtasks come back in sort order", async () => {
   const s1 = await createTask(harness, "OT", "S1", epic.key);
   const s2 = await createTask(harness, "OT", "S2", epic.key);
   const s3 = await createTask(harness, "OT", "S3", epic.key);
-  await harness.callRpc("boardMove", { taskId: s3.id, status: s3.status, beforeTaskId: s1.id });
+  await harness.callRpc("boardMove", { taskId: s3.id, status: s3.status, afterTaskId: s1.id });
   const shown = JSON.parse((await ok(harness, ["task", "show", epic.key, "--json"])).stdout);
   expect(shown.subtasks.map((subtask: { key: string }) => subtask.key)).toEqual([s3.key, s1.key, s2.key]);
 });
@@ -64,7 +64,7 @@ test("tracker CLI lives under bb orchestrator task", async () => {
   const harness = await activate();
   const cli = harness.inspection.registrations.cli;
   expect(cli?.name).toBe("orchestrator");
-  expect(cli?.commands.some((command) => command.name.startsWith("task "))).toBe(true);
+  expect(cli?.commands.some((command) => command.usage.startsWith("bb orchestrator task "))).toBe(true);
 
   const outputs: string[] = [];
   const help = await harness.runCli(["task", "--help"]);

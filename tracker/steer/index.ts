@@ -2,6 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { TasksStore } from "../db";
 import { errorMessage } from "../shared/errors";
 import { isSideChatShapedThread } from "../shared/side-chat";
+import { tasksCliCommand } from "../shared/cli-name";
 
 interface DeliverCommentInput {
   taskId: string;
@@ -18,7 +19,7 @@ function steerPrompt(
   return (
     `New comment on task ${taskKey} from ${authorName}: ${body}\n\n` +
     "Treat this as updated context for your work on this task; " +
-    `reply via bb tasks comment ${taskKey} when relevant.`
+    `reply via ${tasksCliCommand()} comment ${taskKey} when relevant.`
   );
 }
 

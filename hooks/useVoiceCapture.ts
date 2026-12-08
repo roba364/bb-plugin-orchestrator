@@ -1,6 +1,4 @@
 /**
- * Microphone capture for the command center.
- *
  * Mirrors the recording semantics of BB's own composer voice input — the same
  * mime preference order, the same one-second floor, the same filename shape
  * (the server forwards that name to the transcription backend, which infers the

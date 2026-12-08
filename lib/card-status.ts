@@ -1,13 +1,3 @@
-/**
- * What a board card is doing right now, strongest signal first.
- *
- * Live threads are not the only sign of work: Graph Studio nodes comment on the
- * task without being linked to it as task threads, so an In progress card whose
- * agents commented minutes ago has no live worker to point at. Recent activity
- * on an In progress card counts as working; older activity means in progress
- * but quiet until the stall check takes over.
- */
-
 export type CardStatus =
   | "question"
   | "stalled"

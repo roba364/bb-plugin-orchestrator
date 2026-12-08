@@ -1,20 +1,5 @@
-/**
- * The command center panel: a composer over a five-lane board.
- *
- * Queue → In progress → In review → Done are yours to drag; the last step is
- * deliberately manual, because signing work off is the Captain's call. Needs you
- * is derived from open questions, so it takes no drops — cards arrive when an
- * agent asks something and leave when you answer.
- *
- * Cards come from three places and are drawn identically: requests you queued,
- * tasks the org created without you, and bare questions. This is meant to be
- * the only surface you look at, so anything a card needs — workers, comments,
- * the question itself — opens here rather than sending you to another panel.
- */
 import * as React from "react";
-import { useCallback, useEffect, useState } from "react";
 import {
-  ThreadChat,
   definePluginApp,
   useBbNavigate,
   useRealtime,
@@ -54,9 +39,6 @@ import { mountNavBadge } from "./nav-badge";
 import type {
   BoardCard,
   BoardLane,
-  ChiefNavGroup,
-  ChiefNavNeedsInput,
-  ChiefNavThread,
   InboxItem,
   InboxRequest,
   rpcContract,
@@ -97,14 +79,10 @@ function useCommandCenter(rpc: Rpc) {
   }>({ open: [], snoozed: [], resolved: [] });
   const [board, setBoard] = React.useState<{
     cards: BoardCard[];
-    chiefThreadId: string | null;
-    chiefError: string | null;
     tasksError: string | null;
     tasksMissing: boolean;
   }>({
     cards: [],
-    chiefThreadId: null,
-    chiefError: null,
     tasksError: null,
     tasksMissing: false,
   });
@@ -165,7 +143,6 @@ function Composer({
   projects,
   defaultProjectId,
   harnesses,
-  workflows,
   voice,
   onAdded,
 }: {
@@ -177,7 +154,6 @@ function Composer({
     defaultProviderId: string | null;
     defaultModel: string | null;
   };
-  workflows: { id: string; name: string; stepCount: number }[];
   voice: VoiceAvailability;
   onAdded: () => void;
 }) {
@@ -192,7 +168,6 @@ function Composer({
   // runs on, and changing it is remembered.
   const [providerId, setProviderId] = React.useState("");
   const [model, setModel] = React.useState("");
-  const [workflowName, setWorkflowName] = React.useState("");
 
   React.useEffect(() => {
     setProviderId(harnesses.defaultProviderId ?? "");
@@ -222,11 +197,6 @@ function Composer({
     intent: "queue" | "dispatch";
   } | null>(null);
 
-  /**
-   * Voice fills the form; it never sends. A spoken "dispatch" is recorded as
-   * intent and highlights the button, because acting on a mishearing would put
-   * wrong work in front of Chief.
-   */
   const capture = useVoiceCapture({
     onClip: async (clip) => {
       const result = await rpc.call("voiceCompose", {
@@ -298,7 +268,6 @@ function Composer({
         urgent,
         providerId: providerId === "" ? null : providerId,
         model: model === "" ? null : model,
-        workflowName: workflowName === "" ? null : workflowName,
       });
       if (dispatchNow) {
         const result = await rpc.call("dispatchRequest", { id });
@@ -450,21 +419,6 @@ function Composer({
               </select>
             ) : null}
           </>
-        ) : null}
-        {workflows.length > 0 ? (
-          <select
-            value={workflowName}
-            aria-label="Workflow for the architect to follow"
-            onChange={(event) => setWorkflowName(event.target.value)}
-            className="h-7 max-w-[11rem] rounded-md border border-input bg-transparent px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            <option value="">No workflow</option>
-            {workflows.map((workflow) => (
-              <option key={workflow.id} value={workflow.name}>
-                {workflow.name} ({workflow.stepCount})
-              </option>
-            ))}
-          </select>
         ) : null}
         <Button
           size="sm"
@@ -1007,9 +961,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
     defaultProviderId: string | null;
     defaultModel: string | null;
   }>({ list: [], defaultProviderId: null, defaultModel: null });
-  const [workflows, setWorkflows] = React.useState<
-    { id: string; name: string; stepCount: number }[]
-  >([]);
   const [voice, setVoice] = React.useState<VoiceAvailability>({
     enabled: false,
     error: null,
@@ -1046,12 +997,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
       .catch((error: unknown) =>
         setVoice({ enabled: false, error: String(error) }),
       );
-    // Empty, not an error toast, when none are defined yet — a workflow is
-    // an enhancement Chief applies, never something dispatch requires.
-    void rpc
-      .call("workflows")
-      .then((result) => setWorkflows(result.workflows))
-      .catch(() => setWorkflows([]));
   }, [rpc]);
 
   const openThread = React.useCallback(
@@ -1062,7 +1007,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
   );
 
   const isCompact = useIsCompactViewport();
-  /** A drop that would dispatch to Chief waits here for confirmation. */
   const [pendingDispatch, setPendingDispatch] = React.useState<BoardCard | null>(
     null,
   );
@@ -1128,7 +1072,6 @@ function CommandCenter({ subPath }: { subPath: string }) {
     (lane: BoardLane, cardId: string) => {
       const card = board.cards.find((entry) => entry.id === cardId);
       if (card === undefined || card.lane === lane) return;
-      // Leaving Queue sends real work to Chief and cannot be taken back.
       if (lane === "in_progress" && card.dispatchOnAdvance) {
         setPendingDispatch(card);
         return;
@@ -1160,16 +1103,9 @@ function CommandCenter({ subPath }: { subPath: string }) {
             projects={projects}
             defaultProjectId={defaultProjectId}
             harnesses={harnesses}
-            workflows={workflows}
             voice={voice}
             onAdded={refresh}
           />
-
-          {board.chiefError !== null ? (
-            <p className="rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
-              {board.chiefError}
-            </p>
-          ) : null}
 
           {board.tasksError !== null ? (
             <div className="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 px-3 py-2 text-xs text-destructive">
@@ -1368,488 +1304,6 @@ function CommandCenterHeader() {
   );
 }
 
-// ------------------------------------------------------------------ chief
-// Ported in when chief-nav merged back into this plugin: the org tree (Chief,
-// project chiefs, task architects) as a rail beside a live agent chat.
-
-interface ChiefState {
-  chief: ChiefNavThread | null;
-  chiefProjectId: string | null;
-  groups: ChiefNavGroup[];
-  needsInput: ChiefNavNeedsInput[];
-  needsInputError: string | null;
-}
-
-const EMPTY_CHIEF_STATE: ChiefState = {
-  chief: null,
-  chiefProjectId: null,
-  groups: [],
-  needsInput: [],
-  needsInputError: null,
-};
-
-/** Status dot. `active` is the only state that earns motion. */
-function StatusDot({ status }: { status: ChiefNavThread["status"] }) {
-  const tone =
-    status === "active" || status === "starting"
-      ? "bg-primary animate-pulse"
-      : status === "error"
-        ? "bg-destructive"
-        : status === "stopping"
-          ? "bg-muted-foreground"
-          : "bg-muted-foreground/40";
-  return (
-    <span
-      aria-hidden
-      className={`mt-1.5 size-1.5 shrink-0 rounded-full ${tone}`}
-    />
-  );
-}
-
-function RailRow({
-  active,
-  indent,
-  onSelect,
-  children,
-}: {
-  active: boolean;
-  indent?: boolean;
-  onSelect: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      className={`flex w-full items-start gap-2 rounded-md py-2.5 pr-2 text-left text-sm transition-colors md:py-1.5 ${
-        indent ? "pl-6 md:pl-5" : "pl-2"
-      } ${
-        active
-          ? "bg-accent text-accent-foreground"
-          : "text-foreground hover:bg-accent/50"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function SectionLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="px-2 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-      {children}
-    </p>
-  );
-}
-
-/** Live match for a CSS media query — the rail behaves differently per width. */
-function useMediaQuery(query: string) {
-  const [matches, setMatches] = useState(() =>
-    typeof window === "undefined" ? false : window.matchMedia(query).matches,
-  );
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const onChange = () => setMatches(list.matches);
-    onChange();
-    list.addEventListener("change", onChange);
-    return () => list.removeEventListener("change", onChange);
-  }, [query]);
-  return matches;
-}
-
-/** Whether a rail is shown, remembered per client like BB's own panes. */
-function useRailPreference(key: string, fallback: boolean) {
-  const storageKey = `bb-plugin-command-center:${key}`;
-  const [isVisible, setVisible] = useState(() => {
-    try {
-      const stored = window.localStorage.getItem(storageKey);
-      return stored === null ? fallback : stored !== "hidden";
-    } catch {
-      return fallback;
-    }
-  });
-  const set = useCallback(
-    (next: boolean) => {
-      setVisible(next);
-      try {
-        window.localStorage.setItem(storageKey, next ? "visible" : "hidden");
-      } catch {
-        // Private mode or a blocked store — the preference just won't persist.
-      }
-    },
-    [storageKey],
-  );
-  return [isVisible, set] as const;
-}
-
-function useChiefState() {
-  const rpc = useRpc<typeof rpcContract>();
-  const connection = useRealtimeConnectionState();
-  const [state, setState] = useState<ChiefState>(EMPTY_CHIEF_STATE);
-  const [isLoading, setIsLoading] = useState(true);
-
-  const refresh = useCallback(async () => {
-    setState(await rpc.call("state"));
-    setIsLoading(false);
-  }, [rpc]);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
-
-  // Plugin signals are ephemeral, so refetch on every change and whenever the
-  // socket comes back — a missed signal must not leave a stale rail.
-  useRealtime("state", () => void refresh());
-  useEffect(() => {
-    if (connection === "connected") void refresh();
-  }, [connection, refresh]);
-
-  return { rpc, state, isLoading, refresh };
-}
-
-function ChiefPanel({ subPath }: { subPath: string }) {
-  const navigate = useBbNavigate();
-  const { rpc, state, isLoading, refresh } = useChiefState();
-  const [isStarting, setIsStarting] = useState(false);
-
-  // The rail hides at any width, but it hides differently. Wide: a column you
-  // collapse, and the choice sticks. Phone: single-pane, so the rail is a
-  // drawer over the chat that starts closed and closes on every selection.
-  const isWide = useMediaQuery("(min-width: 768px)");
-  const [isRailPinned, setRailPinned] = useRailPreference("rail-visible", true);
-  const [isDrawerOpen, setDrawerOpen] = useState(false);
-  const isRailShown = isWide ? isRailPinned : isDrawerOpen;
-  const toggleRail = () =>
-    isWide ? setRailPinned(!isRailPinned) : setDrawerOpen(!isDrawerOpen);
-
-  // The open thread lives in the route, so a conversation is deep-linkable and
-  // browser back walks the rail. Chief is the default.
-  const selected = subPath || state.chief?.threadId || null;
-  const select = (threadId: string) => {
-    navigate.toPluginPanel("chief", { subPath: threadId });
-    // Only a drawer is in the way of what you just opened; a pinned column
-    // stays put.
-    setDrawerOpen(false);
-  };
-
-  useEffect(() => {
-    if (isWide || !isDrawerOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setDrawerOpen(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [isWide, isDrawerOpen]);
-
-  const allThreads: { entry: ChiefNavThread; role: string; project?: string }[] =
-    [
-      ...(state.chief ? [{ entry: state.chief, role: "Chief" }] : []),
-      ...state.groups.flatMap((group) => [
-        {
-          entry: group.chief,
-          role: "Project chief",
-          project: group.projectName,
-        },
-        ...group.architects.map((architect) => ({
-          entry: architect,
-          role: "Task architect",
-          project: group.projectName,
-        })),
-      ]),
-    ];
-  const open = allThreads.find((item) => item.entry.threadId === selected);
-  const isChiefOpen = Boolean(state.chief && selected === state.chief.threadId);
-
-  const startChief = async () => {
-    setIsStarting(true);
-    try {
-      const result = await rpc.call("ensureChief");
-      await refresh();
-      select(result.threadId);
-      if (result.created) toast.success("Chief is booting up");
-    } catch (error) {
-      toast.error(`Could not start Chief: ${String(error)}`);
-    } finally {
-      setIsStarting(false);
-    }
-  };
-
-  const setRetired = async (threadId: string, retired: boolean) => {
-    await rpc.call("setRetired", { threadId, retired });
-    await refresh();
-  };
-
-  const openLabel = open
-    ? `${open.entry.taskKey ? `${open.entry.taskKey} — ` : ""}${open.entry.title}`
-    : "Chief";
-
-  return (
-    <div className="relative flex h-full min-h-0 w-full">
-      {/* Scrim: only ever present while a phone drawer is over the chat. */}
-      {!isWide && isDrawerOpen ? (
-        <button
-          type="button"
-          aria-label="Close the list"
-          onClick={() => setDrawerOpen(false)}
-          className="absolute inset-0 z-10 bg-background/60"
-        />
-      ) : null}
-
-      <aside
-        className={`z-20 min-w-0 flex-col overflow-y-auto border-border bg-background p-2 ${
-          isRailShown ? "flex" : "hidden"
-        } ${
-          isWide
-            ? "static w-64 shrink-0 border-r"
-            : "absolute inset-y-0 left-0 w-[17rem] max-w-[85%] border-r shadow-lg"
-        }`}
-      >
-        {state.chief ? (
-          <RailRow
-            active={isChiefOpen}
-            onSelect={() => select(state.chief!.threadId)}
-          >
-            <StatusDot status={state.chief.status} />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">Chief</span>
-              <span className="block truncate text-xs text-muted-foreground">
-                Your only conversation
-              </span>
-            </span>
-          </RailRow>
-        ) : (
-          <Button
-            size="sm"
-            className="w-full"
-            disabled={isStarting || isLoading}
-            onClick={() => void startChief()}
-          >
-            {isStarting ? "Starting…" : "Start Chief"}
-          </Button>
-        )}
-
-        <SectionLabel>
-          Project chiefs
-          {state.groups.length > 0 ? ` (${state.groups.length})` : ""}
-        </SectionLabel>
-        {state.groups.length === 0 ? (
-          <p className="px-2 text-xs text-muted-foreground">
-            None yet. Ask Chief to stand one up for a project — Chief creates and
-            manages them.
-          </p>
-        ) : (
-          state.groups.map((group) => (
-            <div key={group.projectId}>
-              <RailRow
-                active={selected === group.chief.threadId}
-                onSelect={() => select(group.chief.threadId)}
-              >
-                <StatusDot status={group.chief.status} />
-                <span className="min-w-0 flex-1">
-                  <span
-                    className={`block truncate ${
-                      group.chief.retired ? "text-muted-foreground" : ""
-                    }`}
-                  >
-                    {group.chief.title}
-                  </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {group.chief.subtitle ?? group.projectName}
-                  </span>
-                </span>
-              </RailRow>
-              {group.architects.map((architect) => (
-                <RailRow
-                  key={architect.threadId}
-                  indent
-                  active={selected === architect.threadId}
-                  onSelect={() => select(architect.threadId)}
-                >
-                  <StatusDot status={architect.status} />
-                  <span
-                    className={`min-w-0 flex-1 truncate text-xs ${
-                      architect.retired
-                        ? "text-muted-foreground/70"
-                        : "text-muted-foreground"
-                    }`}
-                  >
-                    {architect.taskKey ? (
-                      <span className="mr-1 rounded bg-muted px-1 py-0.5 text-[10px] font-medium text-foreground">
-                        {architect.taskKey}
-                      </span>
-                    ) : null}
-                    {architect.title}
-                  </span>
-                </RailRow>
-              ))}
-            </div>
-          ))
-        )}
-
-        {state.needsInput.length > 0 ? (
-          <>
-            <SectionLabel>Needs you ({state.needsInput.length})</SectionLabel>
-            {state.needsInput.map((item) => {
-              const target = item.reviewThreadId ?? item.askerThreadId;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    if (target) select(target);
-                    else toast.info("Answer this one in the Inbox panel.");
-                  }}
-                  className={`mt-1 w-full rounded-md border px-2 py-1.5 text-left text-xs ${
-                    item.urgent
-                      ? "border-warning-text/40 bg-card"
-                      : "border-border bg-card"
-                  } hover:bg-accent/50`}
-                >
-                  <span className="block truncate font-medium text-foreground">
-                    {item.taskKey ?? item.task}
-                  </span>
-                  <span className="mt-0.5 line-clamp-2 text-muted-foreground">
-                    {item.question}
-                  </span>
-                  <span className="mt-1 block text-[10px] text-muted-foreground">
-                    {target ? "Open the thread to review" : "Answer in Inbox"}
-                  </span>
-                </button>
-              );
-            })}
-          </>
-        ) : null}
-
-        {state.needsInputError ? (
-          <p className="mt-3 px-2 text-[11px] text-muted-foreground">
-            Inbox unavailable — install the Inbox plugin to see what is waiting
-            on you.
-          </p>
-        ) : null}
-      </aside>
-
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b border-border px-2 py-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            className="shrink-0"
-            aria-label={isRailShown ? "Hide Chief's org" : "Show Chief's org"}
-            aria-expanded={isRailShown}
-            onClick={toggleRail}
-          >
-            <span aria-hidden className="text-base leading-none">
-              {isRailShown ? "⟨" : "☰"}
-            </span>
-          </Button>
-          <span className="min-w-0 flex-1 truncate text-sm">
-            <span className="font-medium text-foreground">{openLabel}</span>
-            {open && !isChiefOpen ? (
-              <span className="ml-2 hidden text-xs text-muted-foreground md:inline">
-                {open.role}
-                {open.project ? ` · ${open.project}` : ""} · reports upward, not
-                to you
-              </span>
-            ) : null}
-          </span>
-          {open && !isChiefOpen ? (
-            <div className="flex shrink-0 gap-1">
-              {state.chief ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="hidden md:inline-flex"
-                  onClick={() => select(state.chief!.threadId)}
-                >
-                  Back to Chief
-                </Button>
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() =>
-                  void setRetired(open.entry.threadId, !open.entry.retired)
-                }
-              >
-                {open.entry.retired ? "Restore" : "Retire"}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-
-        {selected ? (
-          <ThreadChat
-            key={selected}
-            threadId={selected}
-            variant="full"
-            layout="contained"
-            className="min-h-0 flex-1"
-          />
-        ) : (
-          <div className="flex flex-1 items-center justify-center p-6 md:p-8">
-            <div className="max-w-sm text-center">
-              <p className="text-sm font-medium text-foreground">
-                Chief isn't running yet
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Start Chief and talk only to Chief. It stands up a chief per
-                project, and those chiefs create the tasks and brief the
-                architects that do the work.
-              </p>
-              <Button
-                size="sm"
-                className="mt-4"
-                disabled={isStarting || isLoading}
-                onClick={() => void startChief()}
-              >
-                {isStarting ? "Starting…" : "Start Chief"}
-              </Button>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
-  );
-}
-
-/**
- * The Chief panel's header summary. It answers three questions in order: is
- * Chief alive and how many of its threads are mid-turn. Unfinished work
- * belongs to the command center board, which counts it in its own header.
- */
-function ChiefHeader() {
-  const { state } = useChiefState();
-
-  const isChiefWorking =
-    state.chief?.status === "active" || state.chief?.status === "starting";
-  const working = state.groups
-    .flatMap((group) => [group.chief, ...group.architects])
-    .filter(
-      (entry) =>
-        !entry.retired &&
-        (entry.status === "active" || entry.status === "starting"),
-    ).length;
-
-  const parts: string[] = [
-    !state.chief
-      ? "Chief not started"
-      : isChiefWorking
-        ? "Chief working"
-        : "Chief idle",
-  ];
-  if (working > 0) {
-    parts.push(`${working} agent${working === 1 ? "" : "s"} working`);
-  }
-  if (state.needsInput.length > 0) {
-    parts.push(`${state.needsInput.length} waiting on you`);
-  }
-
-  return (
-    <span className="text-xs text-muted-foreground">{parts.join(" · ")}</span>
-  );
-}
-
 export default definePluginApp((app) => {
   // A badge on our own sidebar row. There is no slot for this, so it is page
   // code; it runs while any bb window is open, not only while this panel is.
@@ -1860,19 +1314,10 @@ export default definePluginApp((app) => {
 
   app.slots.navPanel({
     id: "inbox",
-    title: "Command Center",
-    icon: "Mail",
+    title: "Orchestrator",
+    icon: "Workflow",
     path: "inbox",
     component: CommandCenter,
     headerContent: CommandCenterHeader,
-  });
-
-  app.slots.navPanel({
-    id: "chief",
-    title: "Chief",
-    icon: "Star",
-    path: "chief",
-    component: ChiefPanel,
-    headerContent: ChiefHeader,
   });
 });

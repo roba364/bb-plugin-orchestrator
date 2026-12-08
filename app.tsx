@@ -52,7 +52,7 @@ const PRIORITIES: Priority[] = ["low", "normal", "high"];
 
 /** Shortcuts live in plugin settings, so a missing value falls back silently. */
 function stringSetting(
-  values: Record<string, string | boolean> | undefined,
+  values: Record<string, string | number | boolean> | undefined,
   key: string,
   fallback: string,
 ): string {

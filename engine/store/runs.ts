@@ -142,6 +142,29 @@ export function createRunStore(db: EngineDb) {
       .get(threadId) as StepRow | undefined;
   }
 
+  function failStep(stepId: string): boolean {
+    return (
+      db
+        .prepare("UPDATE orch_steps SET status = 'failed', ended_at = ? WHERE id = ? AND status = 'running'")
+        .run(Date.now(), stepId).changes === 1
+    );
+  }
+
+  function stepByThread(threadId: string): StepRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE thread_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+      .get(threadId) as StepRow | undefined;
+  }
+
+  function listRunningSteps(): StepRow[] {
+    return db
+      .prepare(
+        `SELECT s.* FROM orch_steps s JOIN orch_runs r ON r.id = s.run_id
+         WHERE s.status = 'running' AND r.status = 'active' ORDER BY s.started_at, s.rowid`,
+      )
+      .all() as StepRow[];
+  }
+
   function runningStep(runId: string): StepRow | undefined {
     return db
       .prepare("SELECT * FROM orch_steps WHERE run_id = ? AND status = 'running' LIMIT 1")
@@ -229,6 +252,9 @@ export function createRunStore(db: EngineDb) {
     finishStep,
     runningStepByThread,
     runningStep,
+    failStep,
+    stepByThread,
+    listRunningSteps,
     moveRun,
     blockRun,
     finishRun,

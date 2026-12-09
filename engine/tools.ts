@@ -13,6 +13,7 @@ import {
   UNLINKED_PROJECT,
   type EngineContext,
 } from "./context";
+import { notifyManager } from "./notify";
 import { describeIssues, type ChainDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
@@ -242,8 +243,10 @@ export function registerTools(context: EngineContext): void {
     description: "Report the result of your role: a verdict matching the role schema. Role threads only.",
     parameters: z.object({ verdict: z.record(z.string(), z.unknown()) }),
     async execute({ verdict }, ctx) {
-      const step = store.runningStepByThread(ctx.threadId);
-      if (!step) return fail("this thread has no running step");
+      const step = store.stepByThread(ctx.threadId);
+      if (!step) return fail("no step for this thread");
+      if (step.status === "reported") return fail("step already reported");
+      if (step.status === "failed") return fail("step failed: it ended without a report; the Manager decides what happens next");
       const run = store.getRun(step.run_id);
       if (!run) return fail("run not found");
       const profiles = profilesOfRun(run);
@@ -291,22 +294,12 @@ export function registerTools(context: EngineContext): void {
       }
       const chain = profiles.chains.get(run.chain);
       const allowed = chain ? nextAfterReport(chain, run.state, checked.status) : "";
-      try {
-        await bb.sdk.threads.send({
-          threadId: run.manager_thread_id,
-          mode: "auto",
-          input: [
-            {
-              type: "text",
-              text: `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed}`,
-              mentions: [],
-            },
-          ],
-        });
-      } catch (error) {
-        store.recordEvent(run.id, "manager_notify_failed", { reason: reason(error) });
-        problems.push(`Manager notification failed: ${reason(error)}`);
-      }
+      const notified = await notifyManager(
+        context,
+        run,
+        `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed}`,
+      );
+      if (notified) problems.push(notified);
       return succeed({ ok: true, stepId: step.id, artifactPath, problems });
     },
   });

@@ -1,7 +1,9 @@
 import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
 import type { EngineContext, NeedsYouInput, Tracker } from "./context";
+import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
+import { reconcileRunningSteps } from "./reconcile";
 import { registerRpc } from "./rpc";
 import { migrateEngine } from "./store/migrations";
 import { createRunStore } from "./store/runs";
@@ -17,6 +19,8 @@ export function registerEngine(
   const context: EngineContext = { bb, store: createRunStore(db), tracker, needsYou, root: pluginRoot() };
   registerTools(context);
   registerRpc(context);
+  registerEvents(context);
+  bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
   return {
     commands: [START_COMMAND],
     start: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> =>

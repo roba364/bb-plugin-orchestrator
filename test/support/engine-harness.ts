@@ -1,4 +1,5 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -52,8 +53,50 @@ export function adopt(next: NonNullable<typeof host>): void {
   host = next;
 }
 
+export function git(...args: string[]): string {
+  return execFileSync("git", ["-C", envDir, ...args], { encoding: "utf8" });
+}
+
+export function planWith(scope: string[]): string {
+  return [
+    "---",
+    "ticket: OR-1",
+    "scope:",
+    ...scope.map((entry) => `  - ${JSON.stringify(entry)}`),
+    "seams:",
+    "  - seam 1",
+    "acceptance:",
+    "  - criterion: works",
+    "out_of_scope:",
+    "  - nothing",
+    "---",
+    "",
+    "# Plan",
+    "",
+  ].join("\n");
+}
+
+function initRepo(): void {
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.com");
+  git("config", "commit.gpgsign", "false");
+  for (const [file, content] of [
+    ["src/index.ts", "export const a = 1;\n"],
+    ["src/util.ts", "export const b = 2;\n"],
+    ["lib/other.ts", "export const c = 3;\n"],
+    ["docs/notes.md", "# Notes\n"],
+  ] as const) {
+    mkdirSync(dirname(join(envDir, file)), { recursive: true });
+    writeFileSync(join(envDir, file), content);
+  }
+  git("add", "-A");
+  git("commit", "-q", "-m", "initial");
+}
+
 export async function activate(): Promise<Harness> {
   envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
+  initRepo();
   host = createFakePluginHost({
     pluginId: "orchestrator",
     agentSkillIds: ["orchestrator"],
@@ -130,7 +173,7 @@ export async function comments(harness: Harness): Promise<string[]> {
 
 export function writeArtifact(
   role = "scout",
-  content = "# Findings\n\nThe export loops on cyclic boards.\n",
+  content = role === "planner" ? planWith(["src/**"]) : "# Findings\n\nThe export loops on cyclic boards.\n",
   taskKey = "OR-1",
 ) {
   const file = join(envDir, "docs/orch", taskKey, ARTIFACTS[role]!);
@@ -169,6 +212,22 @@ export async function driveTo(harness: Harness, runId: string, role: string) {
     const current = states[index]!;
     const threadId = await spawnRole(harness, runId, current);
     expect((await reportRole(harness, threadId, current)).isError).toBe(false);
+    index += 1;
+    expect((await transition(harness, runId, states[index]!)).isError).toBe(false);
+  }
+}
+
+export async function driveToWorker(harness: Harness, runId: string, plan = planWith(["src/**"])) {
+  const run = await getRun(harness, runId);
+  const states: string[] = profiles().chains.get(run.chain)!.states;
+  let index = states.indexOf(run.state);
+  while (states[index] !== "worker") {
+    const current = states[index]!;
+    const threadId = await spawnRole(harness, runId, current);
+    const written = current === "planner" ? plan : undefined;
+    writeArtifact(current, written);
+    const result = await tool(harness, "orch_report", { verdict: { status: "ok", summary: `${current} done` } }, roleCtx(threadId));
+    expect(result.isError).toBe(false);
     index += 1;
     expect((await transition(harness, runId, states[index]!)).isError).toBe(false);
   }

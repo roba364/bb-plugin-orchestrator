@@ -72,3 +72,9 @@ test("worker to planner is conditional on plan_invalid in oneshot, implement and
     expect(Object.keys(chains.get(id)!.conditions)).toEqual(["worker>planner"]);
   }
 });
+
+test("only the worker writes", () => {
+  const { roles } = shipped();
+  const writers = [...roles.values()].filter((role) => role.writes).map((role) => role.id);
+  expect(writers).toEqual(["worker"]);
+});

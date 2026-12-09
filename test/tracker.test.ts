@@ -84,11 +84,10 @@ test("tracker CLI lives under bb orchestrator task", async () => {
   expect(outputs.join("\n")).not.toContain("bb tasks");
 });
 
-test("registers no agent tools and no mention provider; tracker RPC sits next to the board RPC", async () => {
+test("registers only the orch_ agent tools; tracker RPC sits next to the board RPC", async () => {
   const harness = await activate();
-  const { agentTools, agentConfigurationProvider, rpcMethods } = harness.inspection.registrations;
-  expect(agentTools).toEqual([]);
-  expect(agentConfigurationProvider).toBeNull();
+  const { agentTools, rpcMethods } = harness.inspection.registrations;
+  expect(agentTools.map((tool) => tool.name).filter((name) => !name.startsWith("orch_"))).toEqual([]);
   expect(rpcMethods).toEqual(expect.arrayContaining(["board", "listTasks", "createTask", "boardMove"]));
   expect(rpcMethods).not.toContain("installTasksPlugin");
 });

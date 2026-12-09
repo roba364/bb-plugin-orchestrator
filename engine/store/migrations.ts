@@ -1,0 +1,70 @@
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+
+export type EngineDb = ReturnType<BbPluginApi["storage"]["database"]>;
+
+const STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS orch_managers (
+     thread_id TEXT PRIMARY KEY,
+     project_id TEXT NOT NULL,
+     task_key TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_runs (
+     id TEXT PRIMARY KEY,
+     task_key TEXT NOT NULL,
+     chain TEXT NOT NULL,
+     state TEXT NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('active', 'blocked', 'done', 'failed')),
+     manager_thread_id TEXT NOT NULL,
+     worktree_env_id TEXT NOT NULL,
+     project_id TEXT NOT NULL,
+     profile_version TEXT NOT NULL,
+     pr_url TEXT,
+     merged_at INTEGER,
+     created_at INTEGER NOT NULL,
+     finished_at INTEGER
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_steps (
+     id TEXT PRIMARY KEY,
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     role TEXT NOT NULL,
+     thread_id TEXT NOT NULL,
+     attempt INTEGER NOT NULL,
+     status TEXT NOT NULL CHECK (status IN ('running', 'reported', 'failed')),
+     verdict_json TEXT,
+     artifact_path TEXT,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER,
+     input_tokens INTEGER,
+     output_tokens INTEGER
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_events (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     ts INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     payload_json TEXT NOT NULL
+   )`,
+];
+
+export function migrateEngine(db: EngineDb): void {
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+  );
+  const row = db.prepare("SELECT MAX(version) AS version FROM orch_schema_version").get() as {
+    version: number | null;
+  };
+  const applied = row.version ?? 0;
+  const apply = db.transaction(() => {
+    STATEMENTS.forEach((statement, index) => {
+      const version = index + 1;
+      if (version <= applied) return;
+      db.exec(statement);
+      db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(
+        version,
+        new Date().toISOString(),
+      );
+    });
+  });
+  apply();
+}

@@ -1,0 +1,186 @@
+import { randomUUID } from "node:crypto";
+
+import type { EngineDb } from "./migrations";
+
+export type RunStatus = "active" | "blocked" | "done" | "failed";
+export type StepStatus = "running" | "reported" | "failed";
+
+export type ManagerRow = {
+  thread_id: string;
+  project_id: string;
+  task_key: string;
+  created_at: number;
+};
+
+export type RunRow = {
+  id: string;
+  task_key: string;
+  chain: string;
+  state: string;
+  status: RunStatus;
+  manager_thread_id: string;
+  worktree_env_id: string;
+  project_id: string;
+  profile_version: string;
+  pr_url: string | null;
+  merged_at: number | null;
+  created_at: number;
+  finished_at: number | null;
+};
+
+export type StepRow = {
+  id: string;
+  run_id: string;
+  role: string;
+  thread_id: string;
+  attempt: number;
+  status: StepStatus;
+  verdict_json: string | null;
+  artifact_path: string | null;
+  started_at: number;
+  ended_at: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+};
+
+export type EventRow = {
+  id: number;
+  run_id: string;
+  ts: number;
+  kind: string;
+  payload_json: string;
+};
+
+export type NewRun = {
+  taskKey: string;
+  chain: string;
+  state: string;
+  managerThreadId: string;
+  worktreeEnvId: string;
+  projectId: string;
+  profileVersion: string;
+};
+
+export function createRunStore(db: EngineDb) {
+  function createManager(threadId: string, projectId: string, taskKey: string): void {
+    db.prepare(
+      "INSERT OR REPLACE INTO orch_managers (thread_id, project_id, task_key, created_at) VALUES (?, ?, ?, ?)",
+    ).run(threadId, projectId, taskKey, Date.now());
+  }
+
+  function getManager(threadId: string): ManagerRow | undefined {
+    return db.prepare("SELECT * FROM orch_managers WHERE thread_id = ?").get(threadId) as
+      | ManagerRow
+      | undefined;
+  }
+
+  function createRun(input: NewRun): RunRow {
+    const id = randomUUID();
+    db.prepare(
+      `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+         worktree_env_id, project_id, profile_version, created_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      input.taskKey,
+      input.chain,
+      input.state,
+      input.managerThreadId,
+      input.worktreeEnvId,
+      input.projectId,
+      input.profileVersion,
+      Date.now(),
+    );
+    return getRun(id)!;
+  }
+
+  function getRun(id: string): RunRow | undefined {
+    return db.prepare("SELECT * FROM orch_runs WHERE id = ?").get(id) as RunRow | undefined;
+  }
+
+  function activeRunForTask(taskKey: string): RunRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_runs WHERE task_key = ? AND status = 'active' LIMIT 1")
+      .get(taskKey) as RunRow | undefined;
+  }
+
+  function startStep(runId: string, role: string, threadId: string): StepRow {
+    const id = randomUUID();
+    const previous = db
+      .prepare("SELECT COUNT(*) AS count FROM orch_steps WHERE run_id = ? AND role = ?")
+      .get(runId, role) as { count: number };
+    db.prepare(
+      `INSERT INTO orch_steps (id, run_id, role, thread_id, attempt, status, started_at)
+       VALUES (?, ?, ?, ?, ?, 'running', ?)`,
+    ).run(id, runId, role, threadId, previous.count + 1, Date.now());
+    return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(id) as StepRow;
+  }
+
+  function finishStep(stepId: string, verdict: unknown, artifactPath: string): void {
+    db.prepare(
+      `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, ended_at = ?
+       WHERE id = ?`,
+    ).run(JSON.stringify(verdict), artifactPath, Date.now(), stepId);
+  }
+
+  function runningStepByThread(threadId: string): StepRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE thread_id = ? AND status = 'running' LIMIT 1")
+      .get(threadId) as StepRow | undefined;
+  }
+
+  function runningStep(runId: string): StepRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE run_id = ? AND status = 'running' LIMIT 1")
+      .get(runId) as StepRow | undefined;
+  }
+
+  function setRunState(runId: string, state: string, status: RunStatus): void {
+    const finished = status === "active" ? null : Date.now();
+    db.prepare("UPDATE orch_runs SET state = ?, status = ?, finished_at = ? WHERE id = ?").run(
+      state,
+      status,
+      finished,
+      runId,
+    );
+  }
+
+  function recordEvent(runId: string, kind: string, payload: unknown = {}): void {
+    db.prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES (?, ?, ?, ?)").run(
+      runId,
+      Date.now(),
+      kind,
+      JSON.stringify(payload),
+    );
+  }
+
+  function listSteps(runId: string): StepRow[] {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE run_id = ? ORDER BY started_at, rowid")
+      .all(runId) as StepRow[];
+  }
+
+  function listEvents(runId: string): EventRow[] {
+    return db
+      .prepare("SELECT * FROM orch_events WHERE run_id = ? ORDER BY id")
+      .all(runId) as EventRow[];
+  }
+
+  return {
+    createManager,
+    getManager,
+    createRun,
+    getRun,
+    activeRunForTask,
+    startStep,
+    finishStep,
+    runningStepByThread,
+    runningStep,
+    setRunState,
+    recordEvent,
+    listSteps,
+    listEvents,
+  };
+}
+
+export type RunStore = ReturnType<typeof createRunStore>;

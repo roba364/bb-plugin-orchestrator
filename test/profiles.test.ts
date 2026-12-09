@@ -1,0 +1,115 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, expect, test } from "vitest";
+
+import { loadProfiles } from "../engine/profiles/load";
+
+const fixtures = resolve("test/fixtures/profiles");
+const head = () => execFileSync("git", ["rev-parse", "HEAD"]).toString().trim();
+const temps: string[] = [];
+
+afterEach(() => {
+  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function load(name: string) {
+  return loadProfiles(join(fixtures, name));
+}
+
+function loaded(name: string) {
+  const result = load(name);
+  if (!result.ok) throw new Error(result.errors.join("\n"));
+  return result;
+}
+
+function errorsOf(name: string) {
+  const result = load(name);
+  if (result.ok) throw new Error("expected load errors");
+  return result.errors.join("\n");
+}
+
+test("parses role frontmatter into RoleDef", () => {
+  const scout = loaded("valid").roles.get("scout");
+  expect(scout).toMatchObject({
+    id: "scout",
+    providerId: "fixture-provider",
+    model: "fixture-model",
+    reasoningLevel: "low",
+    skills: ["fixture-skill"],
+    writes: false,
+    artifact: "research.md",
+  });
+  const verdict = scout!.verdict!;
+  expect(verdict.safeParse({ status: "ok", summary: "found it" }).success).toBe(true);
+  expect(
+    verdict.safeParse({ status: "ok", summary: "x", open_questions: ["why"] }).success,
+  ).toBe(true);
+  expect(verdict.safeParse({ status: "bogus", summary: "x" }).success).toBe(false);
+  expect(verdict.safeParse({ status: "ok", summary: "x", extra: 1 }).success).toBe(false);
+  expect(verdict.safeParse({ status: "ok" }).success).toBe(false);
+  expect(scout!.verdictSpec).toMatchObject({ status: ["ok", "not_reproducible"] });
+  const manager = loaded("valid").roles.get("manager");
+  expect(manager).toMatchObject({ artifact: null, verdict: null, verdictSpec: null, skills: [], writes: false });
+});
+
+test("parses Profiles.md chains", () => {
+  expect(loaded("valid").chains.get("research")).toEqual({
+    id: "research",
+    initial: "scout",
+    states: ["scout", "done", "blocked"],
+    terminals: ["done", "blocked"],
+    transitions: { scout: ["done", "blocked"] },
+    maxRework: 3,
+  });
+});
+
+test("keeps role body as prompt text", () => {
+  expect(loaded("valid").roles.get("scout")!.body).toBe(
+    "Investigate the task.\n\nWrite findings to the artifact.",
+  );
+});
+
+test("rejects transition to unknown state", () => {
+  const errors = errorsOf("unknown-state");
+  expect(errors).toContain("unknown state");
+  expect(errors).toContain("ghost");
+});
+
+test("rejects chain referencing missing role", () => {
+  const errors = errorsOf("missing-role");
+  expect(errors).toContain("missing role");
+  expect(errors).toContain("reviewer");
+});
+
+test("rejects missing max_rework", () => {
+  expect(errorsOf("no-max-rework")).toContain("max_rework");
+});
+
+test("rejects verdict schema without a summary field", () => {
+  expect(errorsOf("no-summary")).toContain("summary");
+});
+
+test("version is the git SHA of the repo", () => {
+  expect(loaded("valid").version).toBe(head());
+});
+
+test("fails when the profiles root is not in a git repository", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orch-profiles-"));
+  temps.push(dir);
+  cpSync(join(fixtures, "valid"), dir, { recursive: true });
+  const result = loadProfiles(dir);
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.errors.join("\n")).toContain("profile version unavailable");
+});
+
+test("shipped profiles load without errors", () => {
+  const result = loadProfiles(resolve("."));
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect([...result.roles.keys()].sort()).toEqual(["manager", "scout"]);
+  const research = result.chains.get("research")!;
+  expect(research.states).toEqual(["scout", "done", "blocked"]);
+  expect(research.states).not.toContain("manager");
+});

@@ -13,6 +13,7 @@ import { pickCardsToEnrich } from "./lib/enrich";
 import { isStalled, lastActivity } from "./lib/stall";
 
 import { parseVoiceCommand, type VoiceProject } from "./lib/voice-command";
+import { registerEngine } from "./engine";
 import { registerTracker } from "./tracker/register";
 
 // ---------------------------------------------------------------- shapes
@@ -635,6 +636,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export default async function plugin(bb: BbPluginApi) {
   const tracker = await registerTracker(bb);
+  const engine = registerEngine(bb, { tracker });
   const settings = bb.settings.define({
     defaultProject: { type: "project", label: "Default project for requests" },
     // BB's keyboard settings only accept its own built-in commands, so the
@@ -3327,10 +3329,12 @@ export default async function plugin(bb: BbPluginApi) {
           "Show how a spoken phrase parses into a request, without a microphone",
         usage: 'bb orchestrator voice-parse "bump the SDK, high priority, dispatch" [--json]',
       },
+      ...engine.commands,
       ...(tracker.cli.commands ?? []),
     ],
     async run(argv, ctx) {
       if (argv[0] === "task") return await tracker.cli.run(argv, ctx);
+      if (argv[0] === "start") return await engine.start(argv.slice(1), ctx);
       const [command, ...rest] = argv;
       const parsed = parseArgv(rest);
       const json = has(parsed, "json");

@@ -78,11 +78,11 @@ The scout investigates and writes `research.md`; the Manager then finishes the r
 
 ## oneshot
 
-scout, planner, worker, shipper, watcher. A small change without a review step; the worker may hand the plan back to the planner with `plan_invalid`.
+scout, planner, worker, shipper, watcher. A small change without a review step; the worker may hand the plan back to the planner with `plan_invalid`. The shipper opens the pull request and the watcher follows it to merge (see Shipper, Watcher and the PR service).
 
 ## implement
 
-scout, planner, worker, reviewer, shipper, watcher. The reviewer sends the worker back with `rework`; the watcher sends the worker back with PR feedback.
+scout, planner, worker, reviewer, shipper, watcher. The reviewer sends the worker back with `rework`; the watcher sends the worker back with PR feedback (see Shipper, Watcher and the PR service).
 
 ## bugfix
 
@@ -99,4 +99,25 @@ When a role with `writes: true` (only the worker) reports `ok`, the plugin check
 - Ignored files: files ignored by `.gitignore` are invisible to git and to the guard on purpose; they never reach a commit or a pull request.
 - Refusal: the report is not accepted. The tool returns the list of files, the step stays `running` and the same thread fixes the tree and reports again. Each refusal bumps the counter `<role>:scope` (separate from `<from>><to>` loops) and logs `scope_rejected`; the Manager hears nothing. The refusal after `max_rework` fails the step, logs `rework_limit`, blocks the run and raises a Needs you card.
 
-The shipper and the watcher are stubs until ORCH-6: they push nothing and open no pull request.
+## Shipper, Watcher and the PR service
+
+Shipper:
+
+- Verdict `ok` or `blocked`, fields `summary` and `pr_url`. With `ok`, `pr_url` must match `https://github.com/<owner>/<repo>/pull/<number>` exactly (no query, no trailing slash); otherwise the report is refused in the same thread, nothing is counted and the step stays `running`. The plugin checks only the format, it never asks GitHub. The string is stored in the run as given; a later ship overwrites it, and the brief of a shipper that starts with a stored URL has a `## Pull request` section so it updates that pull request.
+- `shipper -> watcher` is allowed only after `ok`; after `blocked` the Manager finishes the run as `blocked`.
+
+Watcher (`long_lived: true`, one thread per pull request round):
+
+- The watcher thread is idle between messages; an idle thread is not a failed step. A failed or missing thread still fails the step through the normal rework counter `watcher>watcher`, and the feedback that thread received is released for the next watcher.
+- Verdict `fix` (needs `findings`, otherwise the report is refused in the same thread) or `stuck`. `fix` ends the thread; the Manager sends the run to the worker with `orch_transition worker` and a reason (loop `watcher>worker`, limited by `max_rework`), then the worker, shipper and a new watcher follow. `stuck` blocks the run with a Needs you card; the reason is the `summary`.
+- Answers, declines and resolving threads are done by the watcher itself with `gh`; the plugin does not write to the pull request.
+- Edges: `watcher -> worker` only after `fix`; `watcher -> done` stays in the graph, but `orch_finish done` from the watcher state is refused until the plugin has recorded the merge (`the PR is not merged yet`), and the Manager message after a watcher report never offers `done`.
+
+PR service `orch-pr-watch`:
+
+- Once a minute, for every active run in the state `watcher` with a stored `pr_url`, it calls `gh pr view <url> --json state,mergedAt,headRefOid,statusCheckRollup` and `gh api graphql` (review threads only). It reads and never writes; runs in any other state are not polled.
+- New feedback is an unresolved review thread (key `thread:<id>`, sent once) or a failed check (`FAILURE`, `TIMED_OUT`, `STARTUP_FAILURE`, status `FAILURE`, `ERROR`; key `check:<name>@<head sha>`, sent once per head). New comments in an already delivered thread are not sent. All new items of one pass go to the running watcher thread in one message. Without a running watcher step nothing is sent or marked; the items go out when a watcher starts. A failed send marks nothing and is retried on the next pass. Delivered keys are kept in `orch_pr_feedback`, so a plugin restart does not resend them.
+- A merged pull request: the plugin records `merged_at`, closes the running watcher step (`reported`, verdict `closed`), moves the task to `in_review`, finishes the run as `done` and tells the Manager. If the task update fails the run stays active and the next pass finishes it.
+- A pull request closed without merge blocks the run (Needs you card).
+- A `gh` error is logged once as the event `pr_poll_failed` and the run is left as it is.
+- The watcher thread itself is not stopped when the run finishes; it stays idle.

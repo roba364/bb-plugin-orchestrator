@@ -7,6 +7,12 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 
 import { loadProfiles } from "../../engine/profiles/load";
 import plugin from "../../server";
+import { disposeFakeGh, fakeGh, installFakeGh, PR_URL } from "./fake-gh";
+
+export { PR_URL };
+export const gh = new Proxy({} as ReturnType<typeof fakeGh>, {
+  get: (_target, key) => (fakeGh() as any)[key],
+});
 
 export const LINKED_PROJECT = "proj_linked";
 export const LAUNCHER_PROJECT = "proj_launcher";
@@ -96,6 +102,8 @@ function initRepo(): void {
 
 export async function activate(): Promise<Harness> {
   envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
+  disposeFakeGh();
+  installFakeGh();
   initRepo();
   host = createFakePluginHost({
     pluginId: "orchestrator",
@@ -117,6 +125,7 @@ export function useEngineHarness(): void {
     vi.useRealTimers();
     await host?.harness.lifecycle.dispose();
     host = undefined;
+    disposeFakeGh();
     if (envDir) rmSync(envDir, { recursive: true, force: true });
   });
 }
@@ -238,6 +247,12 @@ export async function settle(harness: Harness, threadId: string, kind: "idle" | 
   return kind === "idle"
     ? harness.emitThreadEvent("thread.idle", { thread, lastAssistantText: null })
     : harness.emitThreadEvent("thread.failed", { thread, error });
+}
+
+export async function pass(harness: Harness): Promise<void> {
+  const { controller, done } = harness.runService("orch-pr-watch");
+  controller.abort();
+  await done;
 }
 
 export function tick(): Promise<void> {

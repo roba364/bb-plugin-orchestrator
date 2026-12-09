@@ -1,6 +1,6 @@
 import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
-import type { EngineContext, NeedsYouInput, Tracker } from "./context";
+import { createReservations, type EngineContext, type NeedsYouInput, type Tracker } from "./context";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
 import { reconcileRunningSteps } from "./reconcile";
@@ -16,7 +16,7 @@ export function registerEngine(
 ) {
   const db = bb.storage.database();
   migrateEngine(db);
-  const context: EngineContext = { bb, store: createRunStore(db), tracker, needsYou, root: pluginRoot() };
+  const context: EngineContext = { bb, store: createRunStore(db), tracker, needsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
   registerRpc(context);
   registerEvents(context);

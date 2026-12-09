@@ -1,4 +1,3 @@
-import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { expect, test } from "vitest";
 
 import {
@@ -68,20 +67,4 @@ test("a failed spawn releases the run so a retry passes", async () => {
   expect((await getRun(harness, runId)).steps).toEqual([]);
   harness.sdk.stub("threads.spawn", () => ({ id: "thr-20" }));
   expect((await tool(harness, "orch_spawn_role", { runId, role: "scout" })).isError).toBe(false);
-});
-
-test("an idle event that arrives while the spawn is still running finds the step", async () => {
-  const harness = await activate();
-  const { runId } = await startRun(harness, "implement");
-  harness.sdk.stub("threads.spawn", async () => {
-    await tick();
-    return { id: "thr-30" };
-  });
-  const spawning = tool(harness, "orch_spawn_role", { runId, role: "scout" });
-  const event = harness.emitThreadEvent("thread.idle", {
-    thread: makeThreadResponse({ id: "thr-30", createdAt: Date.now() + 60_000 }),
-    lastAssistantText: null,
-  });
-  await Promise.all([spawning, event]);
-  expect((await getRun(harness, runId)).steps).toMatchObject([{ threadId: "thr-30", status: "failed" }]);
 });

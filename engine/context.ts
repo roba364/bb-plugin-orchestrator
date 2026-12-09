@@ -20,8 +20,24 @@ export type EngineContext = {
   store: RunStore;
   tracker: Tracker;
   needsYou: (input: NeedsYouInput) => void | Promise<void>;
+  reserve: (key: string) => (() => void) | null;
+  isReserved: (key: string) => boolean;
   root: string;
 };
+
+export function createReservations(): Pick<EngineContext, "reserve" | "isReserved"> {
+  const held = new Set<string>();
+  return {
+    reserve(key) {
+      if (held.has(key)) return null;
+      held.add(key);
+      return () => {
+        held.delete(key);
+      };
+    },
+    isReserved: (key) => held.has(key),
+  };
+}
 
 export type TrackerTask = {
   id: string;

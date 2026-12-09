@@ -125,58 +125,64 @@ export function registerTools(context: EngineContext): void {
       const projectId = await linkedBbProject(context, task);
       if (!projectId) return fail(UNLINKED_PROJECT);
       if (store.activeRunForTask(taskKey)) return fail(`task ${taskKey} already has an active run`);
-      let environment;
-      let created;
+      const release = context.reserve(`task:${taskKey}`);
+      if (!release) return fail(`task ${taskKey} already has a run starting`);
       try {
-        created = await bb.sdk.environments.experimental_create({
-          projectId,
-          name: `orch/${taskKey}`,
-          hold: "user",
-          wait: true,
-        });
-      } catch (error) {
-        return fail(`could not create the worktree: ${reason(error)}`);
-      }
-      try {
-        environment = await awaitReadyEnvironment(bb, created);
-      } catch (error) {
-        let cleanup = `the worktree ${created.id} was removed`;
+        let created;
         try {
-          await bb.sdk.environments.delete({ environmentId: created.id });
-        } catch (cleanupError) {
-          cleanup = `cleanup of worktree ${created.id} failed (${reason(cleanupError)}); remove it manually`;
+          created = await bb.sdk.environments.experimental_create({
+            projectId,
+            name: `orch/${taskKey}`,
+            hold: "user",
+            wait: true,
+          });
+        } catch (error) {
+          return fail(`could not create the worktree: ${reason(error)}`);
         }
-        return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
-      }
-      const run = store.createRun({
-        taskKey,
-        chain: chain.id,
-        state: chain.initial,
-        managerThreadId: ctx.threadId,
-        worktreeEnvId: environment.id,
-        worktreePath: environment.path,
-        worktreeBranch: environment.branchName,
-        projectId,
-        profileVersion: profiles.version,
-        profileSnapshot: JSON.stringify(profiles.files),
-      });
-      store.recordEvent(run.id, "worktree_created", {
-        environmentId: environment.id,
-        branchName: environment.branchName,
-      });
-      store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
-      return succeed({
-        runId: run.id,
-        taskKey,
-        chain: chain.id,
-        state: run.state,
-        profileVersion: run.profile_version,
-        worktree: {
+        let environment;
+        try {
+          environment = await awaitReadyEnvironment(bb, created);
+        } catch (error) {
+          let cleanup = `the worktree ${created.id} was removed`;
+          try {
+            await bb.sdk.environments.delete({ environmentId: created.id });
+          } catch (cleanupError) {
+            cleanup = `cleanup of worktree ${created.id} failed (${reason(cleanupError)}); remove it manually`;
+          }
+          return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
+        }
+        const run = store.createRun({
+          taskKey,
+          chain: chain.id,
+          state: chain.initial,
+          managerThreadId: ctx.threadId,
+          worktreeEnvId: environment.id,
+          worktreePath: environment.path,
+          worktreeBranch: environment.branchName,
+          projectId,
+          profileVersion: profiles.version,
+          profileSnapshot: JSON.stringify(profiles.files),
+        });
+        store.recordEvent(run.id, "worktree_created", {
           environmentId: environment.id,
-          path: environment.path,
           branchName: environment.branchName,
-        },
-      });
+        });
+        store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
+        return succeed({
+          runId: run.id,
+          taskKey,
+          chain: chain.id,
+          state: run.state,
+          profileVersion: run.profile_version,
+          worktree: {
+            environmentId: environment.id,
+            path: environment.path,
+            branchName: environment.branchName,
+          },
+        });
+      } finally {
+        release();
+      }
     },
   });
 
@@ -200,41 +206,47 @@ export function registerTools(context: EngineContext): void {
       }
       if (store.runningStep(run.id)) return fail("a step is already running");
       if (reportedStatus(run)) return fail(`${run.state} has already reported; transition first with orch_transition`);
-      const profiles = profilesOfRun(run);
-      if (!profiles.ok) return fail(profiles.errors.join("\n"));
-      const role = profiles.roles.get(roleId);
-      if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
-      const task = await findTask(context, run.task_key);
-      if (!task) return fail(`task ${run.task_key} not found`);
-      let spawned;
+      const release = context.reserve(`run:${run.id}`);
+      if (!release) return fail("another operation on this run is in progress");
       try {
-        const environment = await awaitReadyEnvironment(
-          bb,
-          await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
-        );
-        spawned = await bb.sdk.threads.spawn({
-          projectId: run.project_id,
-          parentThreadId: run.manager_thread_id,
-          environment: { type: "reuse", environmentId: run.worktree_env_id },
-          providerId: role.providerId,
-          model: role.model,
-          reasoningLevel: role.reasoningLevel,
-          title: `${run.task_key} · ${role.id}`,
-          prompt: buildBrief({
-            role,
-            task: { key: task.key, title: task.title, description: task.description ?? "" },
-            worktree: { path: environment.path, branch: environment.branchName },
-            artifactPath: artifactFor(run.task_key, role.artifact),
-          }),
-          parentNotifications: "off",
-          pluginMetadata: { role: role.id, runId: run.id },
-        });
-      } catch (error) {
-        return fail(`could not start ${roleId}: ${reason(error)}`);
+        const profiles = profilesOfRun(run);
+        if (!profiles.ok) return fail(profiles.errors.join("\n"));
+        const role = profiles.roles.get(roleId);
+        if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
+        const task = await findTask(context, run.task_key);
+        if (!task) return fail(`task ${run.task_key} not found`);
+        let spawned;
+        try {
+          const environment = await awaitReadyEnvironment(
+            bb,
+            await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
+          );
+          spawned = await bb.sdk.threads.spawn({
+            projectId: run.project_id,
+            parentThreadId: run.manager_thread_id,
+            environment: { type: "reuse", environmentId: run.worktree_env_id },
+            providerId: role.providerId,
+            model: role.model,
+            reasoningLevel: role.reasoningLevel,
+            title: `${run.task_key} · ${role.id}`,
+            prompt: buildBrief({
+              role,
+              task: { key: task.key, title: task.title, description: task.description ?? "" },
+              worktree: { path: environment.path, branch: environment.branchName },
+              artifactPath: artifactFor(run.task_key, role.artifact),
+            }),
+            parentNotifications: "off",
+            pluginMetadata: { role: role.id, runId: run.id },
+          });
+        } catch (error) {
+          return fail(`could not start ${roleId}: ${reason(error)}`);
+        }
+        const step = store.startStep(run.id, role.id, spawned.id);
+        store.recordEvent(run.id, "step_started", { role: role.id, threadId: spawned.id, attempt: step.attempt });
+        return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
+      } finally {
+        release();
       }
-      const step = store.startStep(run.id, role.id, spawned.id);
-      store.recordEvent(run.id, "step_started", { role: role.id, threadId: spawned.id, attempt: step.attempt });
-      return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
     },
   });
 
@@ -324,6 +336,7 @@ export function registerTools(context: EngineContext): void {
       }
       if (run.status !== "active") return fail(`run is ${run.status}`);
       if (store.runningStep(run.id)) return fail("a step is still running");
+      if (context.isReserved(`run:${run.id}`)) return fail("another operation on this run is in progress");
       const profiles = profilesOfRun(run);
       if (!profiles.ok) return fail(profiles.errors.join("\n"));
       const chain = profiles.chains.get(run.chain);
@@ -377,39 +390,45 @@ export function registerTools(context: EngineContext): void {
       }
       if (run.status !== "active") return fail(`run is already ${run.status}`);
       if (store.runningStep(run.id)) return fail("a step is still running");
-      const profiles = profilesOfRun(run);
-      if (!profiles.ok) return fail(profiles.errors.join("\n"));
-      const chain = profiles.chains.get(run.chain);
-      if (!chain) return fail(`chain "${run.chain}" is not defined`);
-      const allowed = chain.transitions[run.state] ?? [];
-      if (!allowed.includes(status)) {
-        return reject(
-          run,
-          { to: status, allowed, reason: "not_allowed", tool: "orch_finish" },
-          `status "${status}" is not allowed from "${run.state}"; allowed: ${describeAllowed(chain, run.state)}`,
-        );
-      }
-      if (status === "blocked") {
-        if (!why?.trim()) return fail("blocked requires a reason");
-        if (!(await blockRun(context, run, why, "manager"))) return fail("the run is no longer active");
-        return succeed({ runId: run.id, status });
-      }
-      const checked = guarded(run, chain, status, "orch_finish");
-      if ("error" in checked) return checked.error;
-      const task = await findTask(context, run.task_key);
-      if (!task) return fail(`task ${run.task_key} not found`);
+      const release = context.reserve(`run:${run.id}`);
+      if (!release) return fail("another operation on this run is in progress");
       try {
-        await tracker.call("updateTask", {
-          taskId: task.id,
-          status: "in_review",
-          authorName: "Orchestrator",
-        });
-      } catch (error) {
-        return fail(`could not update the task: ${reason(error)}`);
+        const profiles = profilesOfRun(run);
+        if (!profiles.ok) return fail(profiles.errors.join("\n"));
+        const chain = profiles.chains.get(run.chain);
+        if (!chain) return fail(`chain "${run.chain}" is not defined`);
+        const allowed = chain.transitions[run.state] ?? [];
+        if (!allowed.includes(status)) {
+          return reject(
+            run,
+            { to: status, allowed, reason: "not_allowed", tool: "orch_finish" },
+            `status "${status}" is not allowed from "${run.state}"; allowed: ${describeAllowed(chain, run.state)}`,
+          );
+        }
+        if (status === "blocked") {
+          if (!why?.trim()) return fail("blocked requires a reason");
+          if (!(await blockRun(context, run, why, "manager"))) return fail("the run is no longer active");
+          return succeed({ runId: run.id, status });
+        }
+        const checked = guarded(run, chain, status, "orch_finish");
+        if ("error" in checked) return checked.error;
+        const task = await findTask(context, run.task_key);
+        if (!task) return fail(`task ${run.task_key} not found`);
+        try {
+          await tracker.call("updateTask", {
+            taskId: task.id,
+            status: "in_review",
+            authorName: "Orchestrator",
+          });
+        } catch (error) {
+          return fail(`could not update the task: ${reason(error)}`);
+        }
+        if (!store.finishRun(run.id, status)) return fail("the run is no longer active");
+        store.recordEvent(run.id, "run_finished", { status, reason: why ?? null, cause: "manager" });
+        return succeed({ runId: run.id, status });
+      } finally {
+        release();
       }
-      if (!store.finishRun(run.id, status)) return fail("the run is no longer active");
-      store.recordEvent(run.id, "run_finished", { status, reason: why ?? null, cause: "manager" });
-      return succeed({ runId: run.id, status });
     },
   });
 }

@@ -348,3 +348,29 @@ test("research run end to end", async () => {
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
 });
+
+test("start names the chain and the orch_transition tool in the Manager prompt", async () => {
+  const harness = await activate();
+  await seedTask(harness);
+  const result = await harness.runCli(["start", "OR-1", "--chain", "implement"], {
+    threadId: "launcher",
+    projectId: LAUNCHER_PROJECT,
+  });
+  expect(result.exitCode).toBe(0);
+  const prompt = (harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt;
+  expect(prompt).toContain("orch_transition");
+  expect(prompt).toContain("Chain: implement");
+});
+
+test("start defaults to the research chain and refuses an unknown chain", async () => {
+  const harness = await activate();
+  await seedTask(harness);
+  const context = { threadId: "launcher", projectId: LAUNCHER_PROJECT };
+  expect((await harness.runCli(["start", "OR-1"], context)).exitCode).toBe(0);
+  expect((harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt).toContain("Chain: research");
+  const refused = await harness.runCli(["start", "OR-1", "--chain", "nope"], context);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr).toContain("nope");
+  expect(refused.stderr).toContain("implement");
+  expect(harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
+});

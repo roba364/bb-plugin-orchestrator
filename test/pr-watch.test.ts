@@ -319,3 +319,43 @@ test("orch_finish done passes once the merge is recorded and the completion fail
   expect(run.steps.at(-1)).toMatchObject({ status: "reported", verdict: { status: "closed" } });
   expect((await task(harness)).status).toBe("in_review");
 });
+
+test("owner, repo and cursor go to gh as plain strings and only the number is typed", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "oneshot");
+  await driveTo(harness, runId, "shipper");
+  const shipper = await spawnRole(harness, runId, "shipper");
+  const url = "https://github.com/@x/123/pull/7";
+  expect((await reportRole(harness, shipper, "shipper", { status: "ok", summary: "pushed", pr_url: url })).isError).toBe(false);
+  expect((await transition(harness, runId, "watcher")).isError).toBe(false);
+  await pass(harness);
+  const graphql = gh.calls().find((call) => call[0] === "api");
+  expect(graphql).toBeDefined();
+  const pairs = graphql!.map((arg, index) => [arg, graphql![index + 1]]);
+  expect(pairs).toContainEqual(["-f", "owner=@x"]);
+  expect(pairs).toContainEqual(["-f", "repo=123"]);
+  expect(pairs).toContainEqual(["-F", "number=7"]);
+  expect(pairs.filter(([flag]) => flag === "-F").map(([, value]) => value)).toEqual(["number=7"]);
+});
+
+test("a graphql failure does not hide a merge", async () => {
+  const harness = await activate();
+  const { runId } = await watching(harness);
+  gh.pr({ state: "MERGED", mergedAt: "2026-12-09T12:00:00Z" });
+  gh.failGraphql();
+  await pass(harness);
+  expect(await getRun(harness, runId)).toMatchObject({
+    status: "done",
+    mergedAt: Date.parse("2026-12-09T12:00:00Z"),
+  });
+  expect((await task(harness)).status).toBe("in_review");
+});
+
+test("a graphql failure does not hide a closed PR", async () => {
+  const harness = await activate();
+  const { runId } = await watching(harness);
+  gh.pr({ state: "CLOSED", mergedAt: null });
+  gh.failGraphql();
+  await pass(harness);
+  expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
+});

@@ -97,10 +97,10 @@ export async function readThreads(url: string): Promise<ReviewThread[]> {
     const args = [
       "api", "graphql",
       "-f", `query=${THREADS_QUERY}`,
-      "-F", `owner=${owner}`,
-      "-F", `repo=${repo}`,
+      "-f", `owner=${owner}`,
+      "-f", `repo=${repo}`,
       "-F", `number=${number}`,
-      ...(cursor ? ["-F", `cursor=${cursor}`] : []),
+      ...(cursor ? ["-f", `cursor=${cursor}`] : []),
     ];
     const value = (await ghJson(args)) as {
       data?: {

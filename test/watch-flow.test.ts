@@ -195,7 +195,16 @@ test("the next watcher starts after the re-ship and receives only new feedback",
   const brief = (harness.inspection.sdk.callsTo("threads.spawn").at(-1)?.[0] as { prompt: string }).prompt;
   expect(brief).toContain(`\n## Pull request\n${PR_URL}\n`);
   const shipper = (await getRun(harness, runId)).steps.at(-1).threadId as string;
-  const again = "https://github.com/acme/widgets/pull/9";
+  const other = "https://github.com/acme/widgets/pull/9";
+  const refused = await reportRole(harness, shipper, "shipper", { status: "ok", summary: "pushed", pr_url: other });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("update the same pull request");
+  expect(refused.text).toContain(PR_URL);
+  const stillRunning = await getRun(harness, runId);
+  expect(stillRunning.prUrl).toBe(PR_URL);
+  expect(stillRunning.steps.at(-1)).toMatchObject({ role: "shipper", status: "running" });
+  expect((await eventsOf(harness, runId, "report_invalid")).length).toBeGreaterThan(0);
+  const again = PR_URL;
   expect((await reportRole(harness, shipper, "shipper", { status: "ok", summary: "pushed", pr_url: again })).isError).toBe(false);
   expect((await getRun(harness, runId)).prUrl).toBe(again);
   expect((await transition(harness, runId, "watcher")).isError).toBe(false);

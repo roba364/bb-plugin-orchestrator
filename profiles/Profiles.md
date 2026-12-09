@@ -103,7 +103,7 @@ When a role with `writes: true` (only the worker) reports `ok`, the plugin check
 
 Shipper:
 
-- Verdict `ok` or `blocked`, fields `summary` and `pr_url`. With `ok`, `pr_url` must match `https://github.com/<owner>/<repo>/pull/<number>` exactly (no query, no trailing slash); otherwise the report is refused in the same thread, nothing is counted and the step stays `running`. The plugin checks only the format, it never asks GitHub. The string is stored in the run as given; a later ship overwrites it, and the brief of a shipper that starts with a stored URL has a `## Pull request` section so it updates that pull request.
+- Verdict `ok` or `blocked`, fields `summary` and `pr_url`. With `ok`, `pr_url` must match `https://github.com/<owner>/<repo>/pull/<number>` exactly (no query, no trailing slash); otherwise the report is refused in the same thread, nothing is counted and the step stays `running`. The plugin checks only the format, it never asks GitHub. The string is stored in the run as given; a later ship must report the same URL (a different one is refused in the same thread), and the brief of a shipper that starts with a stored URL has a `## Pull request` section so it updates that pull request.
 - `shipper -> watcher` is allowed only after `ok`; after `blocked` the Manager finishes the run as `blocked`.
 
 Watcher (`long_lived: true`, one thread per pull request round):

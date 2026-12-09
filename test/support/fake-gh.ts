@@ -34,7 +34,7 @@ if (!known) {
   process.stderr.write("fake gh: unknown arguments " + args.join(" ") + "\\n");
   process.exit(2);
 }
-if (has("fail.json")) {
+if (has("fail.json") || (args[0] === "api" && has("fail-graphql.json"))) {
   process.stderr.write("fake gh: forced failure\\n");
   process.exit(1);
 }
@@ -61,6 +61,7 @@ export type FakeGh = {
   pr(partial?: Partial<FakePr>): void;
   threads(list: FakeThread[]): void;
   fail(on?: boolean): void;
+  failGraphql(on?: boolean): void;
   calls(): string[][];
   dispose(): void;
 };
@@ -85,6 +86,11 @@ export function installFakeGh(): FakeGh {
     },
     fail(on = true) {
       const target = join(dir, "fail.json");
+      if (on) writeFileSync(target, "{}");
+      else if (existsSync(target)) rmSync(target);
+    },
+    failGraphql(on = true) {
+      const target = join(dir, "fail-graphql.json");
       if (on) writeFileSync(target, "{}");
       else if (existsSync(target)) rmSync(target);
     },

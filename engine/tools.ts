@@ -343,6 +343,13 @@ export function registerTools(context: EngineContext): void {
           `a fix report needs findings: one line per item, "<thread id or check name>: what to change"; add them and call orch_report again`,
         );
       }
+      if (role.id === "shipper" && shipped.status === "ok" && run.pr_url && shipped.pr_url !== run.pr_url) {
+        const problems = `pr_url differs from the stored pull request ${run.pr_url}`;
+        store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
+        return fail(
+          `this run already has the pull request ${run.pr_url}; update the same pull request and report its URL instead of ${shipped.pr_url}`,
+        );
+      }
       const artifactPath = artifactFor(run.task_key, role.artifact);
       let environment;
       let artifactText = "";

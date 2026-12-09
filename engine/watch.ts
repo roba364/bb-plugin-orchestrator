@@ -34,6 +34,13 @@ export function createPrWatcher(context: EngineContext) {
   const lastPollError = new Map<string, string>();
   const lastDeliverError = new Map<string, string>();
 
+  function recordPollFailure(run: RunRow, error: unknown): void {
+    const message = reasonOf(error);
+    if (lastPollError.get(run.id) === message) return;
+    lastPollError.set(run.id, message);
+    store.recordEvent(run.id, "pr_poll_failed", { error: message });
+  }
+
   async function finishMerged(run: RunRow): Promise<void> {
     const failure = await completeRun(context, run, "merged");
     if (failure) {
@@ -61,32 +68,35 @@ export function createPrWatcher(context: EngineContext) {
       return;
     }
     let view;
-    let threads;
     try {
       view = await readPr(url);
-      threads = await readThreads(url);
     } catch (error) {
-      const message = reasonOf(error);
-      if (lastPollError.get(run.id) !== message) {
-        lastPollError.set(run.id, message);
-        store.recordEvent(run.id, "pr_poll_failed", { error: message });
-      }
+      recordPollFailure(run, error);
       return;
     }
-    lastPollError.delete(run.id);
     if (view.state === "MERGED" || view.mergedAt) {
+      lastPollError.delete(run.id);
       const parsed = view.mergedAt ? Date.parse(view.mergedAt) : Number.NaN;
       store.setMergedAt(run.id, Number.isNaN(parsed) ? Date.now() : parsed);
       await finishMerged(store.getRun(run.id)!);
       return;
     }
     if (view.state === "CLOSED") {
+      lastPollError.delete(run.id);
       const reason = `the pull request was closed without merge: ${url}`;
       if (await blockRun(context, run, reason, "pr_closed")) {
         await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${reason}`);
       }
       return;
     }
+    let threads;
+    try {
+      threads = await readThreads(url);
+    } catch (error) {
+      recordPollFailure(run, error);
+      return;
+    }
+    lastPollError.delete(run.id);
     const items = newFeedback(view, threads, store.deliveredKeys(run.id));
     if (items.length === 0) return;
     const step = store.runningStep(run.id);

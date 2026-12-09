@@ -1,6 +1,6 @@
 import type { PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
-import { findTask, profilesOf, type EngineContext } from "./context";
+import { findTask, linkedBbProject, profilesOf, UNLINKED_PROJECT, type EngineContext } from "./context";
 
 const TASK_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
@@ -23,13 +23,15 @@ export async function runStart(
   if (!taskKey || argv.length !== 1 || !TASK_KEY.test(taskKey)) {
     return refuse("usage: bb orchestrator start <TASK-KEY>; free text and epics arrive with ORCH-7");
   }
-  if (!ctx.projectId) return refuse("no project: run this from a thread inside a project");
   const profiles = profilesOf(context);
   if (!profiles.ok) return refuse(`profiles are invalid:\n${profiles.errors.join("\n")}`);
   const manager = profiles.roles.get("manager");
   if (!manager) return refuse('role "manager" is not defined');
   const task = await findTask(context, taskKey);
   if (!task) return refuse(`task ${taskKey} not found in the orchestrator tracker`);
+
+  const projectId = await linkedBbProject(context, task);
+  if (!projectId) return refuse(UNLINKED_PROJECT);
 
   const prompt = [
     manager.body,
@@ -42,7 +44,7 @@ export async function runStart(
     "`orch_start_run`, `orch_spawn_role`, `orch_finish` are available in this thread.",
   ].join("\n");
   const thread = await context.bb.sdk.threads.spawn({
-    projectId: ctx.projectId,
+    projectId,
     parentThreadId: ctx.threadId,
     title: `Manager · ${task.key}`,
     providerId: manager.providerId,
@@ -52,7 +54,7 @@ export async function runStart(
     prompt,
     pluginMetadata: { role: "manager", taskKey: task.key },
   });
-  context.store.createManager(thread.id, ctx.projectId, task.key);
+  context.store.createManager(thread.id, projectId, task.key);
   return {
     exitCode: 0,
     stdout: `@thread:${thread.id}\n${JSON.stringify({ threadId: thread.id, taskKey: task.key })}\n`,

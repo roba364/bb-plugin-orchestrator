@@ -3,7 +3,14 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { buildBrief } from "./brief";
-import { findTask, profilesOf, type EngineContext } from "./context";
+import {
+  awaitReadyEnvironment,
+  findTask,
+  linkedBbProject,
+  profilesOf,
+  UNLINKED_PROJECT,
+  type EngineContext,
+} from "./context";
 import { describeIssues } from "./profiles/schema";
 
 const MANAGER_TOOLS = ["orch_start_run", "orch_spawn_role", "orch_finish"];
@@ -51,16 +58,22 @@ export function registerTools(context: EngineContext): void {
       if (!chain) {
         return fail(`unknown chain "${chainId}"; available: ${[...profiles.chains.keys()].join(", ")}`);
       }
-      if (!(await findTask(context, taskKey))) return fail(`task ${taskKey} not found`);
+      const task = await findTask(context, taskKey);
+      if (!task) return fail(`task ${taskKey} not found`);
+      const projectId = await linkedBbProject(context, task);
+      if (!projectId) return fail(UNLINKED_PROJECT);
       if (store.activeRunForTask(taskKey)) return fail(`task ${taskKey} already has an active run`);
       let environment;
       try {
-        environment = await bb.sdk.environments.experimental_create({
-          projectId: manager.project_id,
-          name: `orch/${taskKey}`,
-          hold: "user",
-          wait: true,
-        });
+        environment = await awaitReadyEnvironment(
+          bb,
+          await bb.sdk.environments.experimental_create({
+            projectId,
+            name: `orch/${taskKey}`,
+            hold: "user",
+            wait: true,
+          }),
+        );
       } catch (error) {
         return fail(`could not create the worktree: ${reason(error)}`);
       }
@@ -70,7 +83,9 @@ export function registerTools(context: EngineContext): void {
         state: chain.initial,
         managerThreadId: ctx.threadId,
         worktreeEnvId: environment.id,
-        projectId: manager.project_id,
+        worktreePath: environment.path,
+        worktreeBranch: environment.branchName,
+        projectId,
         profileVersion: profiles.version,
       });
       store.recordEvent(run.id, "worktree_created", {
@@ -116,7 +131,10 @@ export function registerTools(context: EngineContext): void {
       if (!task) return fail(`task ${run.task_key} not found`);
       let spawned;
       try {
-        const environment = await bb.sdk.environments.get({ environmentId: run.worktree_env_id });
+        const environment = await awaitReadyEnvironment(
+          bb,
+          await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
+        );
         spawned = await bb.sdk.threads.spawn({
           projectId: run.project_id,
           parentThreadId: run.manager_thread_id,
@@ -128,7 +146,7 @@ export function registerTools(context: EngineContext): void {
           prompt: buildBrief({
             role,
             task: { key: task.key, title: task.title, description: task.description ?? "" },
-            worktree: { path: environment.path ?? "", branch: environment.branchName ?? null },
+            worktree: { path: environment.path, branch: environment.branchName },
             artifactPath: artifactFor(run.task_key, role.artifact),
           }),
           parentNotifications: "off",

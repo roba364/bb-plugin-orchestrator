@@ -45,6 +45,8 @@ const STATEMENTS: string[] = [
      kind TEXT NOT NULL,
      payload_json TEXT NOT NULL
    )`,
+  "ALTER TABLE orch_runs ADD COLUMN worktree_path TEXT",
+  "ALTER TABLE orch_runs ADD COLUMN worktree_branch TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

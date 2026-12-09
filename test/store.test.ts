@@ -19,7 +19,7 @@ test("runs created before the worktree columns stay readable after migration", (
   migrateEngine(db);
   migrateEngine(db);
   const run = createRunStore(db).getRun("run-old");
-  expect(run).toMatchObject({ id: "run-old", worktree_env_id: "env-1", worktree_path: null, worktree_branch: null });
+  expect(run).toMatchObject({ id: "run-old", worktree_env_id: "env-1", worktree_path: null, worktree_branch: null, profile_snapshot: null });
   const versions = db.prepare("SELECT version FROM orch_schema_version ORDER BY version").all();
   expect(versions).toHaveLength(ENGINE_MIGRATIONS.length);
 });

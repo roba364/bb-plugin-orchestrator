@@ -27,6 +27,7 @@ export type ChainDef = {
   states: string[];
   terminals: string[];
   transitions: Record<string, string[]>;
+  conditions: Record<string, string>;
   maxRework: number;
 };
 
@@ -55,7 +56,18 @@ export const chainSpec = z.strictObject({
   states: z.array(z.string().min(1)).min(1),
   terminals: z.array(z.string()),
   max_rework: z.number().int().min(0),
-  transitions: z.record(z.string(), z.array(z.string())),
+  transitions: z.record(
+    z.string(),
+    z.array(
+      z.union([
+        z.string(),
+        z.strictObject({
+          to: z.string().min(1),
+          when: z.strictObject({ status: z.string().min(1) }),
+        }),
+      ]),
+    ),
+  ),
 });
 
 export const profilesFrontmatter = z.strictObject({

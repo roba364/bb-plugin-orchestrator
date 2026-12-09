@@ -24,6 +24,7 @@ export type RunRow = {
   worktree_branch: string | null;
   project_id: string;
   profile_version: string;
+  profile_snapshot: string | null;
   pr_url: string | null;
   merged_at: number | null;
   created_at: number;
@@ -63,6 +64,7 @@ export type NewRun = {
   worktreeBranch: string;
   projectId: string;
   profileVersion: string;
+  profileSnapshot: string;
 };
 
 export function createRunStore(db: EngineDb) {
@@ -82,8 +84,8 @@ export function createRunStore(db: EngineDb) {
     const id = randomUUID();
     db.prepare(
       `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
-         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, created_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
+         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, profile_snapshot, created_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.taskKey,
@@ -95,6 +97,7 @@ export function createRunStore(db: EngineDb) {
       input.worktreeBranch,
       input.projectId,
       input.profileVersion,
+      input.profileSnapshot,
       Date.now(),
     );
     return getRun(id)!;
@@ -122,11 +125,15 @@ export function createRunStore(db: EngineDb) {
     return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(id) as StepRow;
   }
 
-  function finishStep(stepId: string, verdict: unknown, artifactPath: string): void {
-    db.prepare(
-      `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, ended_at = ?
-       WHERE id = ?`,
-    ).run(JSON.stringify(verdict), artifactPath, Date.now(), stepId);
+  function finishStep(stepId: string, verdict: unknown, artifactPath: string): boolean {
+    return (
+      db
+        .prepare(
+          `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, ended_at = ?
+           WHERE id = ? AND status = 'running'`,
+        )
+        .run(JSON.stringify(verdict), artifactPath, Date.now(), stepId).changes === 1
+    );
   }
 
   function runningStepByThread(threadId: string): StepRow | undefined {
@@ -135,20 +142,83 @@ export function createRunStore(db: EngineDb) {
       .get(threadId) as StepRow | undefined;
   }
 
+  function failStep(stepId: string): boolean {
+    return (
+      db
+        .prepare("UPDATE orch_steps SET status = 'failed', ended_at = ? WHERE id = ? AND status = 'running'")
+        .run(Date.now(), stepId).changes === 1
+    );
+  }
+
+  function stepByThread(threadId: string): StepRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE thread_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+      .get(threadId) as StepRow | undefined;
+  }
+
+  function listRunningSteps(): StepRow[] {
+    return db
+      .prepare(
+        `SELECT s.* FROM orch_steps s JOIN orch_runs r ON r.id = s.run_id
+         WHERE s.status = 'running' AND r.status = 'active' ORDER BY s.started_at, s.rowid`,
+      )
+      .all() as StepRow[];
+  }
+
   function runningStep(runId: string): StepRow | undefined {
     return db
       .prepare("SELECT * FROM orch_steps WHERE run_id = ? AND status = 'running' LIMIT 1")
       .get(runId) as StepRow | undefined;
   }
 
-  function setRunState(runId: string, state: string, status: RunStatus): void {
-    const finished = status === "active" ? null : Date.now();
-    db.prepare("UPDATE orch_runs SET state = ?, status = ?, finished_at = ? WHERE id = ?").run(
-      state,
-      status,
-      finished,
-      runId,
+  function moveRun(runId: string, from: string, to: string): boolean {
+    return (
+      db
+        .prepare("UPDATE orch_runs SET state = ? WHERE id = ? AND status = 'active' AND state = ?")
+        .run(to, runId, from).changes === 1
     );
+  }
+
+  function blockRun(runId: string): boolean {
+    return (
+      db
+        .prepare(
+          "UPDATE orch_runs SET state = 'blocked', status = 'blocked', finished_at = ? WHERE id = ? AND status = 'active'",
+        )
+        .run(Date.now(), runId).changes === 1
+    );
+  }
+
+  function finishRun(runId: string, status: "done" | "failed"): boolean {
+    return (
+      db
+        .prepare("UPDATE orch_runs SET state = ?, status = ?, finished_at = ? WHERE id = ? AND status = 'active'")
+        .run(status, status, Date.now(), runId).changes === 1
+    );
+  }
+
+  function bumpRework(runId: string, loop: string): number {
+    db.prepare(
+      `INSERT INTO orch_reworks (run_id, loop, count) VALUES (?, ?, 1)
+       ON CONFLICT (run_id, loop) DO UPDATE SET count = count + 1`,
+    ).run(runId, loop);
+    return (
+      db.prepare("SELECT count FROM orch_reworks WHERE run_id = ? AND loop = ?").get(runId, loop) as {
+        count: number;
+      }
+    ).count;
+  }
+
+  function latestStep(runId: string): StepRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_steps WHERE run_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+      .get(runId) as StepRow | undefined;
+  }
+
+  function latestEvent(runId: string, kind: string): EventRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_events WHERE run_id = ? AND kind = ? ORDER BY id DESC LIMIT 1")
+      .get(runId, kind) as EventRow | undefined;
   }
 
   function recordEvent(runId: string, kind: string, payload: unknown = {}): void {
@@ -182,7 +252,15 @@ export function createRunStore(db: EngineDb) {
     finishStep,
     runningStepByThread,
     runningStep,
-    setRunState,
+    failStep,
+    stepByThread,
+    listRunningSteps,
+    moveRun,
+    blockRun,
+    finishRun,
+    bumpRework,
+    latestStep,
+    latestEvent,
     recordEvent,
     listSteps,
     listEvents,

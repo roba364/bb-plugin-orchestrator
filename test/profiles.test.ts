@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
-import { loadProfiles } from "../engine/profiles/load";
+import { loadProfiles, loadProfilesFromSnapshot } from "../engine/profiles/load";
 
 const fixtures = resolve("test/fixtures/profiles");
 const head = () => execFileSync("git", ["rev-parse", "HEAD"]).toString().trim();
@@ -61,6 +61,7 @@ test("parses Profiles.md chains", () => {
     states: ["scout", "done", "blocked"],
     terminals: ["done", "blocked"],
     transitions: { scout: ["done", "blocked"] },
+    conditions: {},
     maxRework: 3,
   });
 });
@@ -108,8 +109,46 @@ test("shipped profiles load without errors", () => {
   const result = loadProfiles(resolve("."));
   expect(result.ok).toBe(true);
   if (!result.ok) return;
-  expect([...result.roles.keys()].sort()).toEqual(["manager", "scout"]);
+  expect([...result.roles.keys()].sort()).toEqual(["manager", "planner", "reviewer", "scout", "shipper", "watcher", "worker"]);
   const research = result.chains.get("research")!;
   expect(research.states).toEqual(["scout", "done", "blocked"]);
   expect(research.states).not.toContain("manager");
+});
+
+test("parses a transition with a when condition into conditions", () => {
+  const flow = loaded("when-ok").chains.get("flow")!;
+  expect(flow.transitions.worker).toEqual(["done", "scout", "blocked"]);
+  expect(flow.conditions).toEqual({ "worker>scout": "plan_invalid" });
+});
+
+test("rejects a when status the role cannot report", () => {
+  const errors = errorsOf("when-unknown-status");
+  expect(errors).toContain('chain "flow": transition worker>scout: status "bogus" is not a verdict status of role "worker"');
+});
+
+test("rejects a duplicate transition target", () => {
+  expect(errorsOf("when-duplicate")).toContain("duplicate transition");
+});
+
+test("a snapshot loads to the same roles and chains and ignores later edits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orch-snapshot-"));
+  temps.push(dir);
+  cpSync(join(fixtures, "when-ok"), dir, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: dir });
+  const first = loadProfiles(dir);
+  if (!first.ok) throw new Error(first.errors.join("\n"));
+  const edited = join(dir, "roles/worker.md");
+  writeFileSync(edited, readFileSync(edited, "utf8").replace("fixture-model", "other-model"));
+  writeFileSync(join(dir, "profiles/Profiles.md"), "broken");
+  const again = loadProfilesFromSnapshot(first.files, first.version);
+  if (!again.ok) throw new Error(again.errors.join("\n"));
+  const plain = (roles: typeof first.roles) =>
+    [...roles.entries()].map(([id, role]) => [id, { ...role, verdict: null }]);
+  expect(plain(again.roles)).toEqual(plain(first.roles));
+  expect(again.chains).toEqual(first.chains);
+  expect(again.version).toBe(first.version);
+  expect(again.roles.get("worker")!.model).toBe("fixture-model");
+  expect(loadProfilesFromSnapshot({ profiles: "x", roles: {} }, "v").ok).toBe(false);
 });

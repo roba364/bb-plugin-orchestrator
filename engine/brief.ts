@@ -5,13 +5,15 @@ export type BriefInput = {
   task: { key: string; title: string; description: string };
   worktree: { path: string; branch: string | null };
   artifactPath: string;
+  earlier?: { role: string; attempt: number; status: string; artifactPath: string | null; summary: string | null }[];
+  rollback?: { from: string; reason: string; artifactPath: string } | null;
 };
 
 function fieldLine(name: string, field: { type: string; required: boolean }): string {
   return `- \`${name}\`: ${field.type}${field.required ? " (required)" : " (optional)"}`;
 }
 
-export function buildBrief({ role, task, worktree, artifactPath }: BriefInput): string {
+export function buildBrief({ role, task, worktree, artifactPath, earlier = [], rollback = null }: BriefInput): string {
   const spec = role.verdictSpec;
   const finish = spec
     ? [
@@ -26,6 +28,11 @@ export function buildBrief({ role, task, worktree, artifactPath }: BriefInput): 
         "Write the artifact file before reporting; a report without it is refused.",
       ]
     : ["Finish by calling `orch_report`."];
+  const history = earlier.map((step) => {
+    const head = `- ${step.role} · attempt ${step.attempt} · ${step.status}`;
+    if (step.status === "failed") return `${head} · ended without a report`;
+    return `${head} · ${step.artifactPath ?? "no artifact"}${step.summary ? ` — ${step.summary}` : ""}`;
+  });
   return [
     role.body,
     "",
@@ -39,6 +46,14 @@ export function buildBrief({ role, task, worktree, artifactPath }: BriefInput): 
     `Path: ${worktree.path}`,
     `Branch: ${worktree.branch ?? "unknown"}`,
     "",
+    ...(history.length > 0 ? ["## Earlier steps", ...history, ""] : []),
+    ...(rollback
+      ? [
+          "## Rollback",
+          `${rollback.from} sent the run back: ${rollback.reason}. Read ${rollback.artifactPath} first.`,
+          "",
+        ]
+      : []),
     "## Artifact",
     artifactPath,
     "",

@@ -1,18 +1,43 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
-import { loadProfiles, type LoadResult } from "./profiles/load";
-import type { RunStore } from "./store/runs";
+import { loadProfiles, loadProfilesFromSnapshot, type LoadResult, type ProfileFiles } from "./profiles/load";
+import type { RunRow, RunStore } from "./store/runs";
 
 type Environment = Awaited<ReturnType<BbPluginApi["sdk"]["environments"]["get"]>>;
 
 export type Tracker = { call(method: string, input: unknown): Promise<unknown> };
 
+export type NeedsYouInput = {
+  task: string;
+  question: string;
+  taskKey: string;
+  threadId: string;
+  projectId: string;
+};
+
 export type EngineContext = {
   bb: BbPluginApi;
   store: RunStore;
   tracker: Tracker;
+  needsYou: (input: NeedsYouInput) => void | Promise<void>;
+  reserve: (key: string) => (() => void) | null;
+  isReserved: (key: string) => boolean;
   root: string;
 };
+
+export function createReservations(): Pick<EngineContext, "reserve" | "isReserved"> {
+  const held = new Set<string>();
+  return {
+    reserve(key) {
+      if (held.has(key)) return null;
+      held.add(key);
+      return () => {
+        held.delete(key);
+      };
+    },
+    isReserved: (key) => held.has(key),
+  };
+}
 
 export type TrackerTask = {
   id: string;
@@ -25,6 +50,16 @@ export type TrackerTask = {
 
 export function profilesOf(context: EngineContext): LoadResult {
   return loadProfiles(context.root);
+}
+
+export function profilesOfRun(run: RunRow): LoadResult {
+  const unreadable: LoadResult = { ok: false, errors: ["profile snapshot of the run is unreadable"] };
+  if (!run.profile_snapshot) return unreadable;
+  try {
+    return loadProfilesFromSnapshot(JSON.parse(run.profile_snapshot) as ProfileFiles, run.profile_version);
+  } catch {
+    return unreadable;
+  }
 }
 
 export async function findTask(context: EngineContext, taskKey: string): Promise<TrackerTask | null> {

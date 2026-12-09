@@ -1,101 +1,31 @@
-import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 
-import { loadProfiles } from "../engine/profiles/load";
-import plugin from "../server";
+import {
+  activate,
+  BRANCH,
+  comments,
+  envDir,
+  getRun,
+  GOOD_VERDICT,
+  launch,
+  LAUNCHER_PROJECT,
+  LINKED_PROJECT,
+  profiles,
+  seedTask,
+  startRun,
+  task,
+  TASK_DESCRIPTION,
+  TASK_TITLE,
+  tool,
+  toolNames,
+  useEngineHarness,
+  writeArtifact,
+} from "./support/engine-harness";
 
-const LINKED_PROJECT = "proj_linked";
-const LAUNCHER_PROJECT = "proj_launcher";
-const BRANCH = "bb/orch-or-1-env-1";
-const MANAGER_CTX = { threadId: "thr-1", projectId: LAUNCHER_PROJECT };
-const TASK_TITLE = "Why does export hang";
-const TASK_DESCRIPTION = "Export hangs on large boards";
+useEngineHarness();
 
-let host: ReturnType<typeof createFakePluginHost> | undefined;
-let envDir = "";
-
-type Harness = NonNullable<typeof host>["harness"];
-
-function profiles() {
-  const loaded = loadProfiles(resolve("."));
-  if (!loaded.ok) throw new Error(loaded.errors.join("\n"));
-  return loaded;
-}
-
-async function activate(): Promise<Harness> {
-  envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
-  host = createFakePluginHost({
-    pluginId: "orchestrator",
-    agentSkillIds: ["orchestrator"],
-    settings: { directWorktree: false },
-  });
-  await plugin(host.bb);
-  const harness = host.harness;
-  const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
-  let spawned = 0;
-  harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
-  harness.sdk.stub("threads.send", () => ({}));
-  harness.sdk.stub("environments.experimental_create", () => environment);
-  harness.sdk.stub("environments.get", () => environment);
-  harness.sdk.stub("environments.delete", () => ({ ok: true }));
-  harness.sdk.stub("files.read", ({ path }: { path: string }) => {
-    const content = readFileSync(path, "utf8");
-    return { content, contentEncoding: "utf8", path, sha256: "x", sizeBytes: content.length };
-  });
-  return harness;
-}
-
-beforeEach(() => {
-  host = undefined;
-});
-
-afterEach(async () => {
-  vi.useRealTimers();
-  await host?.harness.lifecycle.dispose();
-  host = undefined;
-  if (envDir) rmSync(envDir, { recursive: true, force: true });
-});
-
-async function seedTask(harness: Harness, link: string | null = LINKED_PROJECT) {
-  for (const argv of [
-    [
-      "task", "project", "create", "--name", "Orchestrator", "--prefix", "OR",
-      ...(link ? ["--link-bb-project", link] : []),
-    ],
-    ["task", "create", "--project", "OR", "--title", TASK_TITLE, "--description", TASK_DESCRIPTION],
-  ]) {
-    expect(await harness.runCli(argv)).toMatchObject({ exitCode: 0 });
-  }
-}
-
-async function launch(harness: Harness) {
-  await seedTask(harness);
-  const result = await harness.runCli(["start", "OR-1"], { threadId: "launcher", projectId: LAUNCHER_PROJECT });
-  expect(result.exitCode).toBe(0);
-  return result;
-}
-
-async function tool(harness: Harness, name: string, input: unknown, ctx = MANAGER_CTX) {
-  const result = await harness.callAgentTool(name, input, ctx);
-  if (typeof result === "string") return { text: result, isError: false };
-  return {
-    text: result.content.map((part) => (part.type === "text" ? part.text : "")).join(""),
-    isError: result.isError === true,
-  };
-}
-
-async function startRun(harness: Harness) {
-  await launch(harness);
-  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
-  expect(started.isError).toBe(false);
-  return JSON.parse(started.text) as { runId: string };
-}
-
-async function spawnScout(harness: Harness) {
+async function spawnScout(harness: Awaited<ReturnType<typeof activate>>) {
   const { runId } = await startRun(harness);
   const spawned = await tool(harness, "orch_spawn_role", { runId, role: "scout" });
   expect(spawned.isError).toBe(false);
@@ -103,44 +33,23 @@ async function spawnScout(harness: Harness) {
   return { runId, scoutThread: run.steps[0].threadId as string };
 }
 
-async function getRun(harness: Harness, runId: string) {
-  return (await harness.callRpc("orchGetRun", { runId })) as any;
-}
-
-async function task(harness: Harness) {
-  const { task } = (await harness.callRpc("getTaskByKey", { taskKey: "OR-1" })) as any;
-  return task as { id: string; status: string };
-}
-
-async function comments(harness: Harness): Promise<string[]> {
-  const { id } = await task(harness);
-  const result = (await harness.callRpc("listComments", { taskId: id })) as any;
-  return result.comments.map((comment: { body: string }) => comment.body);
-}
-
-function writeArtifact(content = "# Findings\n\nThe export loops on cyclic boards.\n") {
-  const file = join(envDir, "docs/orch/OR-1/research.md");
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, content);
-}
-
-const GOOD_VERDICT = { verdict: { status: "ok", summary: "Export loops on cycles" } };
-
 test("tool exposure follows the thread role", async () => {
   const harness = await activate();
-  const base = {
+  const { runId } = await startRun(harness);
+  expect(await toolNames(harness, { role: "manager" })).toEqual(["orch_finish", "orch_spawn_role", "orch_start_run", "orch_transition"]);
+  expect(await toolNames(harness, { role: "scout", runId })).toEqual(["orch_report"]);
+  expect(await toolNames(harness, { role: "bogus", runId })).toEqual([]);
+  expect(await toolNames(harness, { role: "scout" })).toEqual([]);
+  expect(await toolNames(harness, { role: "scout", runId: "unknown-run" })).toEqual([]);
+  const plain = await harness.resolveAgentConfiguration({
     thread: { id: "t", title: null, parentThreadId: null, sourceThreadId: null },
     project: { id: LAUNCHER_PROJECT, kind: "standard", name: "P", gitRemoteUrl: null },
     environment: null,
     host: null,
     provider: { id: "claude-code", model: "m", capabilities: { supportsNativeUserQuestion: false } },
     origin: { kind: null, pluginId: null },
-  } as any;
-  const names = async (pluginMetadata: Record<string, string>) =>
-    (await harness.resolveAgentConfiguration({ ...base, pluginMetadata })).tools.map((entry) => entry.name).sort();
-  expect(await names({ role: "manager" })).toEqual(["orch_finish", "orch_spawn_role", "orch_start_run"]);
-  expect(await names({ role: "scout" })).toEqual(["orch_report"]);
-  const plain = await harness.resolveAgentConfiguration({ ...base, pluginMetadata: {} });
+    pluginMetadata: {},
+  } as any);
   expect(plain.tools).toEqual([]);
   expect(plain.skills).toEqual(["orchestrator"]);
 });
@@ -438,4 +347,30 @@ test("research run end to end", async () => {
     run.events.findIndex((event: { kind: string }) => event.kind === kind),
   );
   expect(order).toEqual([...order].sort((a, b) => a - b));
+});
+
+test("start names the chain and the orch_transition tool in the Manager prompt", async () => {
+  const harness = await activate();
+  await seedTask(harness);
+  const result = await harness.runCli(["start", "OR-1", "--chain", "implement"], {
+    threadId: "launcher",
+    projectId: LAUNCHER_PROJECT,
+  });
+  expect(result.exitCode).toBe(0);
+  const prompt = (harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt;
+  expect(prompt).toContain("orch_transition");
+  expect(prompt).toContain("Chain: implement");
+});
+
+test("start defaults to the research chain and refuses an unknown chain", async () => {
+  const harness = await activate();
+  await seedTask(harness);
+  const context = { threadId: "launcher", projectId: LAUNCHER_PROJECT };
+  expect((await harness.runCli(["start", "OR-1"], context)).exitCode).toBe(0);
+  expect((harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt).toContain("Chain: research");
+  const refused = await harness.runCli(["start", "OR-1", "--chain", "nope"], context);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr).toContain("nope");
+  expect(refused.stderr).toContain("implement");
+  expect(harness.inspection.sdk.callsTo("threads.spawn")).toHaveLength(1);
 });

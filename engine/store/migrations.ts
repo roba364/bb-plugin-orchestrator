@@ -48,6 +48,12 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_runs ADD COLUMN worktree_path TEXT",
   "ALTER TABLE orch_runs ADD COLUMN worktree_branch TEXT",
   "ALTER TABLE orch_runs ADD COLUMN profile_snapshot TEXT",
+  `CREATE TABLE IF NOT EXISTS orch_reworks (
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     loop TEXT NOT NULL,
+     count INTEGER NOT NULL,
+     PRIMARY KEY (run_id, loop)
+   )`,
 ];
 
 export function migrateEngine(db: EngineDb): void {

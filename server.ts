@@ -636,7 +636,26 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export default async function plugin(bb: BbPluginApi) {
   const tracker = await registerTracker(bb);
-  const engine = registerEngine(bb, { tracker });
+  const engine = registerEngine(bb, {
+    tracker,
+    needsYou: (input) => {
+      insertItem({
+        task: input.task,
+        question: input.question,
+        kind: "ack",
+        options: [],
+        placeholder: null,
+        taskKey: input.taskKey,
+        threadId: input.threadId,
+        projectId: input.projectId,
+        askedBy: "Orchestrator",
+        reviewThreadId: null,
+        reviewUrl: null,
+        urgent: false,
+        notify: true,
+      });
+    },
+  });
   const settings = bb.settings.define({
     defaultProject: { type: "project", label: "Default project for requests" },
     // BB's keyboard settings only accept its own built-in commands, so the

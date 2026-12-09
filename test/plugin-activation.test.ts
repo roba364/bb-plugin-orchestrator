@@ -33,6 +33,7 @@ test("registers the orchestrator tools and a configuration provider", async () =
     "orch_report",
     "orch_spawn_role",
     "orch_start_run",
+    "orch_transition",
   ]);
   expect(inspection.registrations.agentConfigurationProvider).not.toBeNull();
 });

@@ -2,6 +2,7 @@ import type { PluginAgentToolResult } from "@get-bb/plugin-sdk";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { blockRun } from "./block";
 import { buildBrief } from "./brief";
 import {
   awaitReadyEnvironment,
@@ -12,9 +13,11 @@ import {
   UNLINKED_PROJECT,
   type EngineContext,
 } from "./context";
-import { describeIssues } from "./profiles/schema";
+import { describeIssues, type ChainDef } from "./profiles/schema";
+import type { RunRow, StepRow } from "./store/runs";
+import { decide, describeAllowed, nextAfterReport } from "./transitions";
 
-const MANAGER_TOOLS = ["orch_start_run", "orch_spawn_role", "orch_finish"];
+const MANAGER_TOOLS = ["orch_start_run", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
 
 function fail(text: string): PluginAgentToolResult {
@@ -35,6 +38,56 @@ function artifactFor(taskKey: string, artifact: string): string {
 
 export function registerTools(context: EngineContext): void {
   const { bb, store, tracker } = context;
+
+  function reject(run: RunRow, payload: Record<string, unknown>, text: string): PluginAgentToolResult {
+    store.recordEvent(run.id, "transition_rejected", { from: run.state, ...payload });
+    return fail(text);
+  }
+
+  function reportedStatus(run: RunRow): { step: StepRow; status: string } | null {
+    const step = store.latestStep(run.id);
+    if (!step || step.role !== run.state || step.status !== "reported" || !step.verdict_json) return null;
+    return { step, status: (JSON.parse(step.verdict_json) as { status: string }).status };
+  }
+
+  function guarded(
+    run: RunRow,
+    chain: ChainDef,
+    to: string,
+    toolName: string,
+  ): { error: PluginAgentToolResult } | { rework: boolean; loop: string | null } {
+    const allowed = chain.transitions[run.state] ?? [];
+    if (!allowed.includes(to)) {
+      return {
+        error: reject(
+          run,
+          { to, allowed, reason: "not_allowed", tool: toolName },
+          `"${to}" is not allowed from "${run.state}"; allowed: ${describeAllowed(chain, run.state)}`,
+        ),
+      };
+    }
+    const reported = reportedStatus(run);
+    if (!reported) {
+      return {
+        error: reject(
+          run,
+          { to, allowed, reason: "step_not_reported", tool: toolName },
+          `${run.state} has not reported yet; spawn it with orch_spawn_role and wait for its report`,
+        ),
+      };
+    }
+    const decision = decide(chain, run.state, to, reported.status);
+    if (!decision.ok) {
+      return {
+        error: reject(
+          run,
+          { to, allowed: decision.allowed, reason: decision.reason, required: decision.required, actual: reported.status, tool: toolName },
+          `${to} is allowed only after ${run.state} reports ${decision.required} (last verdict: ${reported.status})`,
+        ),
+      };
+    }
+    return { rework: decision.rework, loop: decision.loop };
+  }
 
   bb.agents.configure((config) => {
     const role = config.pluginMetadata.role;
@@ -138,9 +191,14 @@ export function registerTools(context: EngineContext): void {
       }
       if (run.status !== "active") return fail(`run is ${run.status}`);
       if (roleId === "manager" || roleId !== run.state) {
-        return fail(`role "${roleId}" is not allowed now; allowed: ${run.state}`);
+        return reject(
+          run,
+          { to: roleId, allowed: [run.state], reason: "role_not_current", tool: "orch_spawn_role" },
+          `role "${roleId}" is not allowed now; allowed: ${run.state}`,
+        );
       }
       if (store.runningStep(run.id)) return fail("a step is already running");
+      if (reportedStatus(run)) return fail(`${run.state} has already reported; transition first with orch_transition`);
       const profiles = profilesOfRun(run);
       if (!profiles.ok) return fail(profiles.errors.join("\n"));
       const role = profiles.roles.get(roleId);
@@ -232,7 +290,7 @@ export function registerTools(context: EngineContext): void {
         problems.push(`comment failed: ${reason(error)}`);
       }
       const chain = profiles.chains.get(run.chain);
-      const allowed = chain?.transitions[run.state] ?? [];
+      const allowed = chain ? nextAfterReport(chain, run.state, checked.status) : "";
       try {
         await bb.sdk.threads.send({
           threadId: run.manager_thread_id,
@@ -240,7 +298,7 @@ export function registerTools(context: EngineContext): void {
           input: [
             {
               type: "text",
-              text: `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed.join(", ")}`,
+              text: `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed}`,
               mentions: [],
             },
           ],
@@ -250,6 +308,59 @@ export function registerTools(context: EngineContext): void {
         problems.push(`Manager notification failed: ${reason(error)}`);
       }
       return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "orch_transition",
+    description:
+      "Move the run to the next role or back to an earlier one (a rework needs a reason). The current role must have reported. Manager only.",
+    parameters: z.object({
+      runId: z.string().min(1),
+      to: z.string().min(1),
+      reason: z.string().optional(),
+    }),
+    async execute({ runId, to, reason: why }, ctx) {
+      const run = store.getRun(runId);
+      if (!run || run.manager_thread_id !== ctx.threadId) {
+        return fail("this thread is not the Manager of that run");
+      }
+      if (run.status !== "active") return fail(`run is ${run.status}`);
+      if (store.runningStep(run.id)) return fail("a step is still running");
+      const profiles = profilesOfRun(run);
+      if (!profiles.ok) return fail(profiles.errors.join("\n"));
+      const chain = profiles.chains.get(run.chain);
+      if (!chain) return fail(`chain "${run.chain}" is not defined`);
+      const checked = guarded(run, chain, to, "orch_transition");
+      if ("error" in checked) return checked.error;
+      if (chain.terminals.includes(to)) return fail(`"${to}" ends the run; use orch_finish`);
+      let count = 0;
+      if (checked.rework) {
+        if (!why?.trim()) return fail("a rework needs a reason: tell the role what to fix");
+        count = store.bumpRework(run.id, checked.loop!);
+        if (count > chain.maxRework) {
+          store.recordEvent(run.id, "rework_limit", { loop: checked.loop, count, max: chain.maxRework });
+          await blockRun(
+            context,
+            run,
+            `loop ${checked.loop} passed ${chain.maxRework} reworks`,
+            "rework_limit",
+          );
+          return fail(
+            `run blocked: loop ${checked.loop} passed ${chain.maxRework} reworks; the user was notified`,
+          );
+        }
+      }
+      if (!store.moveRun(run.id, run.state, to)) return fail("the run state changed; read it again");
+      store.recordEvent(run.id, "transition", {
+        from: run.state,
+        to,
+        rework: checked.rework,
+        loop: checked.loop,
+        count,
+        reason: why ?? null,
+      });
+      return succeed({ runId: run.id, state: to, rework: checked.rework, loop: checked.loop, count });
     },
   });
 
@@ -271,32 +382,36 @@ export function registerTools(context: EngineContext): void {
       if (store.runningStep(run.id)) return fail("a step is still running");
       const profiles = profilesOfRun(run);
       if (!profiles.ok) return fail(profiles.errors.join("\n"));
-      const allowed = profiles.chains.get(run.chain)?.transitions[run.state] ?? [];
+      const chain = profiles.chains.get(run.chain);
+      if (!chain) return fail(`chain "${run.chain}" is not defined`);
+      const allowed = chain.transitions[run.state] ?? [];
       if (!allowed.includes(status)) {
-        return fail(`status "${status}" is not allowed from "${run.state}"; allowed: ${allowed.join(", ")}`);
+        return reject(
+          run,
+          { to: status, allowed, reason: "not_allowed", tool: "orch_finish" },
+          `status "${status}" is not allowed from "${run.state}"; allowed: ${describeAllowed(chain, run.state)}`,
+        );
       }
-      if (status === "blocked" && !why?.trim()) return fail("blocked requires a reason");
+      if (status === "blocked") {
+        if (!why?.trim()) return fail("blocked requires a reason");
+        if (!(await blockRun(context, run, why, "manager"))) return fail("the run is no longer active");
+        return succeed({ runId: run.id, status });
+      }
+      const checked = guarded(run, chain, status, "orch_finish");
+      if ("error" in checked) return checked.error;
       const task = await findTask(context, run.task_key);
       if (!task) return fail(`task ${run.task_key} not found`);
       try {
-        if (status === "done") {
-          await tracker.call("updateTask", {
-            taskId: task.id,
-            status: "in_review",
-            authorName: "Orchestrator",
-          });
-        } else {
-          await tracker.call("createComment", {
-            taskId: task.id,
-            body: `**Run blocked**\n\n${why}`,
-            notify: false,
-          });
-        }
+        await tracker.call("updateTask", {
+          taskId: task.id,
+          status: "in_review",
+          authorName: "Orchestrator",
+        });
       } catch (error) {
         return fail(`could not update the task: ${reason(error)}`);
       }
-      store.setRunState(run.id, status, status);
-      store.recordEvent(run.id, "run_finished", { status, reason: why ?? null });
+      if (!store.finishRun(run.id, status)) return fail("the run is no longer active");
+      store.recordEvent(run.id, "run_finished", { status, reason: why ?? null, cause: "manager" });
       return succeed({ runId: run.id, status });
     },
   });

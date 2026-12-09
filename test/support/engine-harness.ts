@@ -120,8 +120,12 @@ export async function comments(harness: Harness): Promise<string[]> {
   return result.comments.map((comment: { body: string }) => comment.body);
 }
 
-export function writeArtifact(role = "scout", content = "# Findings\n\nThe export loops on cyclic boards.\n") {
-  const file = join(envDir, "docs/orch/OR-1", ARTIFACTS[role]!);
+export function writeArtifact(
+  role = "scout",
+  content = "# Findings\n\nThe export loops on cyclic boards.\n",
+  taskKey = "OR-1",
+) {
+  const file = join(envDir, "docs/orch", taskKey, ARTIFACTS[role]!);
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, content);
 }
@@ -139,8 +143,9 @@ export async function reportRole(
   threadId: string,
   role: string,
   verdict: Record<string, unknown> = { status: "ok", summary: `${role} done` },
+  taskKey = "OR-1",
 ) {
-  writeArtifact(role);
+  writeArtifact(role, undefined, taskKey);
   return tool(harness, "orch_report", { verdict }, roleCtx(threadId));
 }
 

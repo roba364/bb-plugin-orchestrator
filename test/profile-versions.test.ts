@@ -18,6 +18,7 @@ import {
   startRun,
   tool,
   toolNames,
+  transition,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
@@ -92,6 +93,7 @@ test("an in-flight run keeps the profile it started with", async () => {
   expect(spawn.model).toBe(scoutModel);
   expect(spawn.prompt).not.toContain("edited scout");
   expect((await reportRole(harness, scoutThread, "scout")).isError).toBe(false);
+  expect((await transition(harness, runId, "planner")).isError).toBe(false);
   commitAll();
   expect((await getRun(harness, runId)).profileVersion).toBe(original.profileVersion);
   const other = await secondTask(harness);
@@ -102,6 +104,9 @@ test("an in-flight run keeps the profile it started with", async () => {
   const spawned = await tool(harness, "orch_spawn_role", { runId: next.runId, role: "scout" }, other);
   expect(spawned.isError).toBe(false);
   expect((harness.inspection.sdk.callsTo("threads.spawn").at(-1)?.[0] as { model: string }).model).toBe("edited-model");
+  const nextScout = (await getRun(harness, next.runId)).steps[0].threadId as string;
+  expect((await reportRole(harness, nextScout, "scout", undefined, "OR-2")).isError).toBe(false);
+  expect((await tool(harness, "orch_transition", { runId: next.runId, to: "planner" }, other)).isError).toBe(true);
 });
 
 test("an in-flight run keeps working while profiles are broken", async () => {
@@ -113,6 +118,7 @@ test("an in-flight run keeps working while profiles are broken", async () => {
   const scoutThread = await spawnRole(harness, runId, "scout");
   expect(await toolNames(harness, { role: "scout", runId })).toEqual(["orch_report"]);
   expect((await reportRole(harness, scoutThread, "scout")).isError).toBe(false);
+  expect((await transition(harness, runId, "planner")).isError).toBe(false);
   expect((await tool(harness, "orch_finish", { runId, status: "blocked", reason: "stop" })).isError).toBe(false);
   expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
 });

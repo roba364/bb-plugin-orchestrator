@@ -7,10 +7,19 @@ type Environment = Awaited<ReturnType<BbPluginApi["sdk"]["environments"]["get"]>
 
 export type Tracker = { call(method: string, input: unknown): Promise<unknown> };
 
+export type NeedsYouInput = {
+  task: string;
+  question: string;
+  taskKey: string;
+  threadId: string;
+  projectId: string;
+};
+
 export type EngineContext = {
   bb: BbPluginApi;
   store: RunStore;
   tracker: Tracker;
+  needsYou: (input: NeedsYouInput) => void | Promise<void>;
   root: string;
 };
 

@@ -84,7 +84,7 @@ test("implement runs end to end through the stubs to in_review", async () => {
       environment: { type: "reuse", environmentId: "env-1" },
     });
   }
-  expect((await comments(harness)).length).toBe(6);
+  expect((await comments(harness)).filter((body) => body.includes("attempt 1"))).toHaveLength(6);
   expect((await task(harness)).status).toBe("in_review");
   expect(await getRun(harness, runId)).toMatchObject({ status: "done", state: "done" });
 });

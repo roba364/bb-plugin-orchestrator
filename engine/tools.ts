@@ -14,7 +14,7 @@ import {
   type EngineContext,
 } from "./context";
 import { notifyManager } from "./notify";
-import { checkScope, headOf } from "./scope";
+import { checkScope, headOf, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
@@ -310,6 +310,7 @@ export function registerTools(context: EngineContext): void {
       }
       const artifactPath = artifactFor(run.task_key, role.artifact);
       let environment;
+      let artifactText = "";
       try {
         environment = await bb.sdk.environments.get({ environmentId: run.worktree_env_id });
         const file = await bb.sdk.files.read({
@@ -318,6 +319,7 @@ export function registerTools(context: EngineContext): void {
           rootPath: environment.path ?? undefined,
         });
         if (file.content.trim().length === 0) throw new Error("artifact file is empty");
+        artifactText = file.content;
       } catch (error) {
         store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems: reason(error) });
         return fail(
@@ -328,7 +330,7 @@ export function registerTools(context: EngineContext): void {
       const chain = profiles.chains.get(run.chain);
       if (role.writes && checked.status === "ok") {
         const planPath = artifactFor(run.task_key, "plan.md");
-        let planText = "";
+        let planText: string | null = null;
         try {
           planText = (
             await bb.sdk.files.read({
@@ -338,7 +340,7 @@ export function registerTools(context: EngineContext): void {
             })
           ).content;
         } catch {
-          planText = "";
+          planText = null;
         }
         const excluded = [...profiles.roles.values()]
           .filter((entry) => entry.artifact)
@@ -346,6 +348,7 @@ export function registerTools(context: EngineContext): void {
         const result = await checkScope({
           dir: environment.path ?? "",
           base: run.base_sha,
+          planSha: run.plan_sha,
           planText,
           excluded,
         });
@@ -357,7 +360,7 @@ export function registerTools(context: EngineContext): void {
           }
           return refuse(run, step, role.id, chain, { kind: result.kind, message: result.message }, (count, max) =>
             result.kind === "plan"
-              ? `plan.md has no valid scope (rework ${count} of ${max}): ${result.message}. Report plan_invalid so the planner fixes the plan.`
+              ? `plan.md cannot be used as the scope contract (rework ${count} of ${max}): ${result.message}. Report plan_invalid so the planner fixes the plan.`
               : `scope check failed (rework ${count} of ${max}): ${result.message}`,
           );
         }
@@ -367,6 +370,7 @@ export function registerTools(context: EngineContext): void {
           store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
         );
       }
+      if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
       store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
       const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
       const problems: string[] = [];

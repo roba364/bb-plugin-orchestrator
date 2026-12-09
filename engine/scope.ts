@@ -1,8 +1,11 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import picomatch from "picomatch";
+import { z } from "zod";
 
 import { splitFrontmatter } from "./profiles/load";
+import { describeIssues } from "./profiles/schema";
 
 const run = promisify(execFile);
 
@@ -30,12 +33,33 @@ export type ScopeResult =
   | { ok: false; kind: "violation"; files: string[]; scope: string[] }
   | { ok: false; kind: "plan" | "git"; message: string };
 
+const scopeFrontmatter = z.looseObject({ scope: z.array(z.string()).min(1) });
+
+function badEntry(entry: string): string | null {
+  if (entry.length === 0) return "a scope entry is empty";
+  if (entry.includes("\0")) return `scope entry ${JSON.stringify(entry)} contains NUL`;
+  if (entry.includes("\\")) return `scope entry "${entry}" contains a backslash`;
+  if (entry.startsWith("!")) return `scope entry "${entry}" is a negation`;
+  if (entry.startsWith("/")) return `scope entry "${entry}" is absolute`;
+  if (entry.startsWith("./")) return `scope entry "${entry}" starts with ./`;
+  if (entry.split("/").includes("..")) return `scope entry "${entry}" leaves the repository`;
+  return null;
+}
+
 export function readScope(text: string): { ok: true; scope: string[] } | { ok: false; message: string } {
   const split = splitFrontmatter(text);
   if ("error" in split) return { ok: false, message: split.error };
-  const scope = (split.data as { scope?: unknown } | null)?.scope;
-  if (!Array.isArray(scope)) return { ok: false, message: "scope is missing" };
-  return { ok: true, scope: scope as string[] };
+  const parsed = scopeFrontmatter.safeParse(split.data);
+  if (!parsed.success) return { ok: false, message: `scope must be a non-empty list of strings (${describeIssues(parsed.error)})` };
+  for (const entry of parsed.data.scope) {
+    const problem = badEntry(entry);
+    if (problem) return { ok: false, message: problem };
+  }
+  return { ok: true, scope: parsed.data.scope };
+}
+
+export function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 
 export async function changedPaths(dir: string, base: string): Promise<string[]> {
@@ -59,11 +83,16 @@ export async function changedPaths(dir: string, base: string): Promise<string[]>
 export async function checkScope(input: {
   dir: string;
   base: string | null;
-  planText: string;
+  planText: string | null;
+  planSha: string | null;
   excluded: string[];
 }): Promise<ScopeResult> {
+  if (input.planText === null) return { ok: false, kind: "plan", message: "plan.md is missing" };
   const read = readScope(input.planText);
   if (!read.ok) return { ok: false, kind: "plan", message: read.message };
+  if (!input.planSha || sha256(input.planText) !== input.planSha) {
+    return { ok: false, kind: "plan", message: "plan.md changed after the planner reported; do not edit plan.md" };
+  }
   if (!input.base) return { ok: false, kind: "git", message: "the run has no base commit recorded" };
   let changed: string[];
   try {

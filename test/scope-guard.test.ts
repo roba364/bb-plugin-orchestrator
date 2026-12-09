@@ -9,9 +9,14 @@ import {
   envDir,
   getRun,
   git,
+  planWith,
   reportRole,
+  roleCtx,
   spawnRole,
   startRun,
+  tool,
+  transition,
+  writeArtifact,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
@@ -149,4 +154,65 @@ test("deleting a file inside the scope passes", async () => {
   const { thread } = await workerAt(harness);
   rmSync(join(envDir, "src/util.ts"));
   expect((await reportRole(harness, thread, "worker", OK)).isError).toBe(false);
+});
+
+const BAD_PLANS: [string, string | null][] = [
+  ["no frontmatter", "# Plan\n"],
+  ["broken yaml", "---\nscope: [\n---\n"],
+  ["no scope key", "---\nticket: OR-1\n---\n"],
+  ["scope is a string", "---\nscope: src/**\n---\n"],
+  ["empty scope", "---\nscope: []\n---\n"],
+  ["negated entry", '---\nscope:\n  - "!src/**"\n---\n'],
+  ["parent entry", '---\nscope:\n  - "../x"\n---\n'],
+  ["absolute entry", '---\nscope:\n  - "/abs"\n---\n'],
+  ["dot slash entry", '---\nscope:\n  - "./src/**"\n---\n'],
+  ["empty entry", '---\nscope:\n  - ""\n---\n'],
+  ["non string entry", "---\nscope:\n  - 1\n---\n"],
+  ["plan deleted", null],
+];
+
+test.each(BAD_PLANS)("a plan without a valid scope refuses the report (fail closed): %s", async (_name, content) => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("src/a.ts");
+  if (content === null) rmSync(join(envDir, "docs/orch/OR-1/plan.md"));
+  else put("docs/orch/OR-1/plan.md", content);
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("plan_invalid");
+  expect((await getRun(harness, runId)).steps.at(-1).status).toBe("running");
+  expect(await eventsOf(harness, runId, "scope_rejected")).toMatchObject([{ kind: "plan" }]);
+});
+
+test("editing plan.md after the planner reported refuses the report", async () => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("docs/orch/OR-1/plan.md", planWith(["src/**", "lib/**"]));
+  put("lib/new.ts");
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("plan.md changed after the planner reported");
+  expect(await eventsOf(harness, runId, "scope_rejected")).toMatchObject([{ kind: "plan" }]);
+});
+
+test("a new plan from the planner gives the guard a new hash", async () => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("lib/new.ts");
+  writeArtifact("worker");
+  const invalid = await tool(
+    harness,
+    "orch_report",
+    { verdict: { status: "plan_invalid", summary: "needs lib", plan_issues: ["lib/new.ts"] } },
+    roleCtx(thread),
+  );
+  expect(invalid.isError).toBe(false);
+  expect((await transition(harness, runId, "planner", "widen the scope")).isError).toBe(false);
+  const planner = await spawnRole(harness, runId, "planner");
+  writeArtifact("planner", planWith(["src/**", "lib/**"]));
+  const reported = await tool(harness, "orch_report", { verdict: { status: "ok", summary: "plan v2" } }, roleCtx(planner));
+  expect(reported.isError).toBe(false);
+  expect((await transition(harness, runId, "worker")).isError).toBe(false);
+  const worker = await spawnRole(harness, runId, "worker");
+  expect((await reportRole(harness, worker, "worker", OK)).isError).toBe(false);
 });

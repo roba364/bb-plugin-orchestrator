@@ -13,6 +13,7 @@ import { pickCardsToEnrich } from "./lib/enrich";
 import { isStalled, lastActivity } from "./lib/stall";
 
 import { parseVoiceCommand, type VoiceProject } from "./lib/voice-command";
+import { registerTracker } from "./tracker/register";
 
 // ---------------------------------------------------------------- shapes
 
@@ -301,16 +302,9 @@ export const rpcContract = defineRpcContract({
     input: z.null(),
     output: z.object({
       cards: z.array(boardCardDto),
-      /** Non-null when the Tasks plugin could not be read. */
+      /** Non-null when the tracker could not be read. */
       tasksError: z.string().nullable(),
-      /** True when tasksError is specifically "not installed" — offer the button. */
-      tasksMissing: z.boolean(),
     }),
-  },
-  /** Explicit, user-clicked install — never automatic. */
-  installTasksPlugin: {
-    input: z.null(),
-    output: z.object({ ok: z.boolean(), error: z.string().nullable() }),
   },
   moveCard: {
     input: z
@@ -640,6 +634,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 // --------------------------------------------------------------- plugin
 
 export default async function plugin(bb: BbPluginApi) {
+  const tracker = await registerTracker(bb);
   const settings = bb.settings.define({
     defaultProject: { type: "project", label: "Default project for requests" },
     // BB's keyboard settings only accept its own built-in commands, so the
@@ -1139,15 +1134,6 @@ export default async function plugin(bb: BbPluginApi) {
     }
   }
 
-  async function isPluginInstalled(id: string): Promise<boolean> {
-    try {
-      return (await bb.sdk.plugins.list()).plugins.some((entry) => entry.id === id);
-    } catch (error) {
-      bb.log.warn(`could not check installed plugins: ${String(error)}`);
-      return true; // Unknown — do not claim it is missing and prompt wrongly.
-    }
-  }
-
   bb.background.service("notify-watch", {
     async start(signal) {
       let tick = 0;
@@ -1402,7 +1388,7 @@ export default async function plugin(bb: BbPluginApi) {
       ...(row.body.trim() !== "" ? ["", row.body.trim()] : []),
       "",
       "This is a lean, one-thread dispatch. Do the task yourself in one pass and park it in review; only fan out to a delegate thread if the task genuinely needs a second pair of hands (e.g. an independent reviewer), not by default.",
-      `First: \`bb tasks create --title "…" --description "…" --json\` for a task key, then \`bb orchestrator ack ${row.id} --task-key <key>\` so this lands on the right card, then \`bb tasks attach <key> --thread $BB_THREAD_ID\`.`,
+      `First: \`bb orchestrator task create --title "…" --description "…" --json\` for a task key, then \`bb orchestrator ack ${row.id} --task-key <key>\` so this lands on the right card, then \`bb orchestrator task attach <key> --thread $BB_THREAD_ID\`.`,
       `When it's ready for the Captain to look at: \`bb orchestrator ready ${row.id} --outcome "…"\` (or set the task to in_review).`,
       `Escalate decisions through the Inbox: \`bb orchestrator ask --task "<key>" --task-key "<key>" --question "…" --option … --asked-by "worker: <key>"\`. Point at this thread for review: \`bb orchestrator review --task "<key>" --task-key "<key>" --question "…" --thread $BB_THREAD_ID\`.`,
       "The Captain may come back with a comment asking for another pass (e.g. \"get a second opinion from codex before this is done\") — that lands as a message in this same thread; act on it, including spawning a one-off delegate thread for that specific ask if that's what it takes.",
@@ -1418,10 +1404,10 @@ export default async function plugin(bb: BbPluginApi) {
       "",
       mission,
       "",
-      `Attach yourself to the task: \`bb tasks attach ${task.key} --thread $BB_THREAD_ID\`.`,
+      `Attach yourself to the task: \`bb orchestrator task attach ${task.key} --thread $BB_THREAD_ID\`.`,
       `Escalate decisions: \`bb orchestrator ask --task "${task.key}" --task-key "${task.key}" --question "…" --option … --asked-by "worker: ${task.key}"\`. Point at this thread for review: \`bb orchestrator review --task "${task.key}" --task-key "${task.key}" --question "…" --thread $BB_THREAD_ID\`.`,
       "The Captain may come back with a comment asking for another pass (e.g. a second reviewer) — act on it, spawning a one-off delegate thread for that specific ask if that's what it takes.",
-      `Keep status current: \`bb tasks update ${task.key} --status <status>\`.`,
+      `Keep status current: \`bb orchestrator task update ${task.key} --status <status>\`.`,
     ].join("\n");
   }
 
@@ -1533,12 +1519,7 @@ export default async function plugin(bb: BbPluginApi) {
     input: JsonValue,
     outputSchema: z.ZodType<TOutput>,
   ): Promise<TOutput> {
-    return await bb.sdk.plugins.callRpc({
-      pluginId: "tasks",
-      method,
-      input,
-      outputSchema,
-    });
+    return outputSchema.parse(await tracker.call(method, input));
   }
 
   const taskPageSchema = z.object({
@@ -1886,7 +1867,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function buildBoard(
     options: { enrich?: boolean } = {},
-  ): Promise<{ cards: BoardCard[]; tasksError: string | null; tasksMissing: boolean }> {
+  ): Promise<{ cards: BoardCard[]; tasksError: string | null }> {
     // The notification sweep only needs lanes, and enrichment costs a Tasks
     // round trip per card plus a git-host call for anything in review.
     const shouldEnrich = options.enrich !== false;
@@ -1896,13 +1877,11 @@ export default async function plugin(bb: BbPluginApi) {
 
     let tasks: TaskRow[] = [];
     let tasksError: string | null = null;
-    let tasksMissing = false;
     try {
       tasks = await listAllTasks();
     } catch (error) {
-      tasksError = `Tasks plugin unreachable: ${String(error)}`;
+      tasksError = `Tracker unreachable: ${String(error)}`;
       bb.log.warn(tasksError);
-      tasksMissing = !(await isPluginInstalled("tasks"));
     }
     const taskByKey = new Map(tasks.map((task) => [task.key, task]));
     // Every task key genuinely on the board, for the fallback match above —
@@ -2132,7 +2111,7 @@ export default async function plugin(bb: BbPluginApi) {
       }),
     );
 
-    return { cards, tasksError, tasksMissing };
+    return { cards, tasksError };
   }
 
   // ------------------------------------------------------------ notifying
@@ -2638,17 +2617,7 @@ export default async function plugin(bb: BbPluginApi) {
       return {
         cards: built.cards,
         tasksError: built.tasksError,
-        tasksMissing: built.tasksMissing,
       };
-    },
-    async installTasksPlugin() {
-      try {
-        await bb.sdk.plugins.install({ source: "builtin:tasks" });
-        publish();
-        return { ok: true, error: null };
-      } catch (error) {
-        return { ok: false, error: String(error) };
-      }
     },
     async moveCard({ cardId, lane }) {
       return await moveCard(cardId, lane);
@@ -2822,7 +2791,7 @@ export default async function plugin(bb: BbPluginApi) {
         "## Why you are fresh",
         "The previous worker thread on this task went idle and its worktree was already cleaned up by BB, so nothing could wake it to read new comments. You are a clean continuation of the same task — read the history below before doing anything.",
         "",
-        "As your very first action, run `bb tasks comment " +
+        "As your very first action, run `bb orchestrator task comment " +
           task.key +
           ' --body "Picking this up."` (or a real status update if you already have one) — until you post a task comment yourself, any new comment the Captain adds will still be misrouted to the thread that just went idle.',
         "",
@@ -3358,8 +3327,10 @@ export default async function plugin(bb: BbPluginApi) {
           "Show how a spoken phrase parses into a request, without a microphone",
         usage: 'bb orchestrator voice-parse "bump the SDK, high priority, dispatch" [--json]',
       },
+      ...(tracker.cli.commands ?? []),
     ],
     async run(argv, ctx) {
+      if (argv[0] === "task") return await tracker.cli.run(argv, ctx);
       const [command, ...rest] = argv;
       const parsed = parseArgv(rest);
       const json = has(parsed, "json");

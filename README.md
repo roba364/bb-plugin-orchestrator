@@ -57,7 +57,7 @@ dozen updates, so the page opens as a scannable table of contents — request,
 outcome, each update with its author, time, size and first line — and you expand
 what you came for. Expanding renders full Markdown: headings, tables, code.
 
-Artifacts sit at the top: pull requests come from the Tasks plugin, and
+Artifacts sit at the top: pull requests come from the tracker, and
 everything else is mined out of the prose the card already carries, because
 that is where agents actually leave links. Confluence links are named by their
 page title, draft state or space rather than all reading "Confluence page".
@@ -76,7 +76,7 @@ board.
 Archiving a card also archives the workers Orchestrator started for that card.
 Waking a card archives its previous Orchestrator workers after starting the
 replacement. For cards linked to a task, both actions archive only workers
-still attached to that task in BB Tasks. BB handles worktree cleanup through
+still attached to that task in the tracker. BB handles worktree cleanup through
 its normal archive process.
 
 The card still archives if some threads fail to archive. A toast names those threads.
@@ -215,17 +215,6 @@ bb orchestrator close <id> --outcome "Shipped in PR #412"
 `bb orchestrator dispatch <id>` starts a worker in the request’s project.
 `directWorktree` is on by default and gives dispatched workers their own worktree.
 
-## Companion plugins
-
-This plugin needs one thing it does not bundle, and there is no plugin
-manifest field to declare it as a dependency — so a fresh install of just this
-plugin would otherwise leave it silently missing:
-
-- **BB's own Tasks plugin** — task keys, comments, board status. Nearly
-  everything task-related goes through it.
-
-If Tasks is missing, the board offers a button to install it.
-
 ## Data
 
 The plugin stores questions, queued requests, and board state in SQLite at
@@ -240,12 +229,36 @@ new migrations at the end of the list.
   server.
 - `card-parts.tsx` — the notification card (open thread/link, snooze, dismiss)
   shared by the board and the reading view.
-- `test/` — plugin activation and board behavior through the SDK testing host.
+- `tracker/` — the forked task tracker (server, CLI, UI) and its vendored shared UI.
+- `test/` — plugin activation, board and tracker behavior through the SDK testing host.
 
-## Tasks
+## Tracker
 
-The Tasks plugin owns task keys, delivers comments to workers, and keeps task
-records after threads end. The board mirrors those records on its cards.
+The plugin carries its own task and epic tracker, forked from the official BB
+Tasks plugin (`get-bb/bb`, `plugins/tasks`, MIT). It is a separate store from
+BB's builtin Tasks: tasks created here live in this plugin's database and do not
+appear in `bb tasks`, and the other way round. The board reads task keys,
+comments, threads and pull requests from this tracker.
+
+```
+bb orchestrator task project create --name "Orchestrator" --prefix OR
+bb orchestrator task create --project OR --title "…" [--parent <key>]
+bb orchestrator task update <key> --status in_progress
+bb orchestrator task comment <key> --body "…"
+bb orchestrator task attach <key> --thread $BB_THREAD_ID
+bb orchestrator task show <key> --json
+bb orchestrator task --help
+```
+
+The tracker starts empty: create a project before the first task. Its UI is the
+**Tracker** panel next to the board. The tracker's mention provider, thread tab
+and message directive are not registered, so they do not duplicate the builtin
+Tasks ones.
+
+The forked code lives in `tracker/`. It is MIT-licensed, see
+[`tracker/LICENSE`](tracker/LICENSE) (Copyright (c) 2026 Michael Yong); the
+upstream commit, copied paths and local patches are in
+[`tracker/UPSTREAM.md`](tracker/UPSTREAM.md).
 
 ## Develop
 

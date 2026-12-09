@@ -14,7 +14,7 @@ import {
   type EngineContext,
 } from "./context";
 import { notifyManager } from "./notify";
-import { describeIssues, type ChainDef } from "./profiles/schema";
+import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
 
@@ -88,6 +88,15 @@ export function registerTools(context: EngineContext): void {
       };
     }
     return { rework: decision.rework, loop: decision.loop };
+  }
+
+  function rollbackOf(run: RunRow, roles: Map<string, RoleDef>) {
+    const last = store.latestEvent(run.id, "transition");
+    if (!last) return null;
+    const moved = JSON.parse(last.payload_json) as { from: string; to: string; rework: boolean; reason: string | null };
+    const artifact = roles.get(moved.from)?.artifact;
+    if (!moved.rework || moved.to !== run.state || !artifact) return null;
+    return { from: moved.from, reason: moved.reason ?? "", artifactPath: artifactFor(run.task_key, artifact) };
   }
 
   bb.agents.configure((config) => {
@@ -234,6 +243,16 @@ export function registerTools(context: EngineContext): void {
               task: { key: task.key, title: task.title, description: task.description ?? "" },
               worktree: { path: environment.path, branch: environment.branchName },
               artifactPath: artifactFor(run.task_key, role.artifact),
+              earlier: store.listSteps(run.id).map((step) => ({
+                role: step.role,
+                attempt: step.attempt,
+                status: step.status,
+                artifactPath: step.artifact_path,
+                summary: step.verdict_json
+                  ? ((JSON.parse(step.verdict_json) as { summary?: string }).summary ?? null)
+                  : null,
+              })),
+              rollback: rollbackOf(run, profiles.roles),
             }),
             parentNotifications: "off",
             pluginMetadata: { role: role.id, runId: run.id },

@@ -295,6 +295,6 @@ test("a repeated spawn after a failed step mentions it and keeps the rollback", 
   await settle(harness, worker, "idle");
   await spawnRole(harness, runId, "worker");
   const brief = lastBrief(harness);
-  expect(brief).toContain("worker · attempt 1 · failed · ended without a report");
+  expect(brief).toContain("worker · attempt 2 · failed · ended without a report");
   expect(brief).toContain("reviewer sent the run back: handle the empty board");
 });

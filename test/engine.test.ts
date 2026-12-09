@@ -18,6 +18,7 @@ import {
   TASK_DESCRIPTION,
   TASK_TITLE,
   tool,
+  toolNames,
   useEngineHarness,
   writeArtifact,
 } from "./support/engine-harness";
@@ -34,19 +35,21 @@ async function spawnScout(harness: Awaited<ReturnType<typeof activate>>) {
 
 test("tool exposure follows the thread role", async () => {
   const harness = await activate();
-  const base = {
+  const { runId } = await startRun(harness);
+  expect(await toolNames(harness, { role: "manager" })).toEqual(["orch_finish", "orch_spawn_role", "orch_start_run"]);
+  expect(await toolNames(harness, { role: "scout", runId })).toEqual(["orch_report"]);
+  expect(await toolNames(harness, { role: "bogus", runId })).toEqual([]);
+  expect(await toolNames(harness, { role: "scout" })).toEqual([]);
+  expect(await toolNames(harness, { role: "scout", runId: "unknown-run" })).toEqual([]);
+  const plain = await harness.resolveAgentConfiguration({
     thread: { id: "t", title: null, parentThreadId: null, sourceThreadId: null },
     project: { id: LAUNCHER_PROJECT, kind: "standard", name: "P", gitRemoteUrl: null },
     environment: null,
     host: null,
     provider: { id: "claude-code", model: "m", capabilities: { supportsNativeUserQuestion: false } },
     origin: { kind: null, pluginId: null },
-  } as any;
-  const names = async (pluginMetadata: Record<string, string>) =>
-    (await harness.resolveAgentConfiguration({ ...base, pluginMetadata })).tools.map((entry) => entry.name).sort();
-  expect(await names({ role: "manager" })).toEqual(["orch_finish", "orch_spawn_role", "orch_start_run"]);
-  expect(await names({ role: "scout" })).toEqual(["orch_report"]);
-  const plain = await harness.resolveAgentConfiguration({ ...base, pluginMetadata: {} });
+    pluginMetadata: {},
+  } as any);
   expect(plain.tools).toEqual([]);
   expect(plain.skills).toEqual(["orchestrator"]);
 });

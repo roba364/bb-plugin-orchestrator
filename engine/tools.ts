@@ -8,6 +8,7 @@ import {
   findTask,
   linkedBbProject,
   profilesOf,
+  profilesOfRun,
   UNLINKED_PROJECT,
   type EngineContext,
 } from "./context";
@@ -38,7 +39,14 @@ export function registerTools(context: EngineContext): void {
   bb.agents.configure((config) => {
     const role = config.pluginMetadata.role;
     if (role === "manager") return { tools: MANAGER_TOOLS, skills: [] };
-    if (typeof role === "string") return { tools: ROLE_TOOLS, skills: [] };
+    if (typeof role === "string") {
+      const runId = config.pluginMetadata.runId;
+      const run = typeof runId === "string" ? store.getRun(runId) : undefined;
+      const profiles = run ? profilesOfRun(run) : null;
+      const definition = profiles?.ok ? profiles.roles.get(role) : undefined;
+      const reports = !!definition?.verdictSpec && !!definition.artifact;
+      return { tools: reports ? ROLE_TOOLS : [], skills: [] };
+    }
     return { tools: [], skills: ["orchestrator"] };
   });
 
@@ -96,6 +104,7 @@ export function registerTools(context: EngineContext): void {
         worktreeBranch: environment.branchName,
         projectId,
         profileVersion: profiles.version,
+        profileSnapshot: JSON.stringify(profiles.files),
       });
       store.recordEvent(run.id, "worktree_created", {
         environmentId: environment.id,
@@ -132,8 +141,8 @@ export function registerTools(context: EngineContext): void {
         return fail(`role "${roleId}" is not allowed now; allowed: ${run.state}`);
       }
       if (store.runningStep(run.id)) return fail("a step is already running");
-      const profiles = profilesOf(context);
-      if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
+      const profiles = profilesOfRun(run);
+      if (!profiles.ok) return fail(profiles.errors.join("\n"));
       const role = profiles.roles.get(roleId);
       if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
       const task = await findTask(context, run.task_key);
@@ -179,8 +188,8 @@ export function registerTools(context: EngineContext): void {
       if (!step) return fail("this thread has no running step");
       const run = store.getRun(step.run_id);
       if (!run) return fail("run not found");
-      const profiles = profilesOf(context);
-      if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
+      const profiles = profilesOfRun(run);
+      if (!profiles.ok) return fail(profiles.errors.join("\n"));
       const role = profiles.roles.get(step.role);
       if (!role?.verdict || !role.artifact) return fail(`role "${step.role}" cannot report`);
       const parsed = role.verdict.safeParse(verdict);
@@ -260,8 +269,8 @@ export function registerTools(context: EngineContext): void {
       }
       if (run.status !== "active") return fail(`run is already ${run.status}`);
       if (store.runningStep(run.id)) return fail("a step is still running");
-      const profiles = profilesOf(context);
-      if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
+      const profiles = profilesOfRun(run);
+      if (!profiles.ok) return fail(profiles.errors.join("\n"));
       const allowed = profiles.chains.get(run.chain)?.transitions[run.state] ?? [];
       if (!allowed.includes(status)) {
         return fail(`status "${status}" is not allowed from "${run.state}"; allowed: ${allowed.join(", ")}`);

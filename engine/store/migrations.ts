@@ -47,6 +47,7 @@ export const ENGINE_MIGRATIONS: string[] = [
    )`,
   "ALTER TABLE orch_runs ADD COLUMN worktree_path TEXT",
   "ALTER TABLE orch_runs ADD COLUMN worktree_branch TEXT",
+  "ALTER TABLE orch_runs ADD COLUMN profile_snapshot TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

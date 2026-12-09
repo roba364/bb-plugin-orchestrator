@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
-import { loadProfiles, type LoadResult } from "./profiles/load";
-import type { RunStore } from "./store/runs";
+import { loadProfiles, loadProfilesFromSnapshot, type LoadResult, type ProfileFiles } from "./profiles/load";
+import type { RunRow, RunStore } from "./store/runs";
 
 type Environment = Awaited<ReturnType<BbPluginApi["sdk"]["environments"]["get"]>>;
 
@@ -25,6 +25,16 @@ export type TrackerTask = {
 
 export function profilesOf(context: EngineContext): LoadResult {
   return loadProfiles(context.root);
+}
+
+export function profilesOfRun(run: RunRow): LoadResult {
+  const unreadable: LoadResult = { ok: false, errors: ["profile snapshot of the run is unreadable"] };
+  if (!run.profile_snapshot) return unreadable;
+  try {
+    return loadProfilesFromSnapshot(JSON.parse(run.profile_snapshot) as ProfileFiles, run.profile_version);
+  } catch {
+    return unreadable;
+  }
 }
 
 export async function findTask(context: EngineContext, taskKey: string): Promise<TrackerTask | null> {

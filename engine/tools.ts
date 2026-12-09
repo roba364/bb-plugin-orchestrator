@@ -276,7 +276,11 @@ export function registerTools(context: EngineContext): void {
         );
       }
       const checked = parsed.data as { status: string; summary: string };
-      store.finishStep(step.id, checked, artifactPath);
+      if (!store.finishStep(step.id, checked, artifactPath)) {
+        return fail(
+          store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
+        );
+      }
       store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
       const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
       const problems: string[] = [];

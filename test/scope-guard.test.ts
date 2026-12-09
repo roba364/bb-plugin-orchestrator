@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 
@@ -350,4 +350,60 @@ test("the fourth refused planner report blocks the run", async () => {
   expect((await getRun(harness, runId)).status).toBe("blocked");
   expect(await eventsOf(harness, runId, "rework_limit")).toMatchObject([{ loop: "planner:scope", count: 4, max: 3 }]);
   expect(await needsYou(harness)).toBe(before + 1);
+});
+
+test("a run without a base commit refuses the report (fail closed)", async () => {
+  const harness = await activate();
+  renameSync(join(envDir, ".git"), join(envDir, ".git-away"));
+  const { runId } = await startRun(harness, "implement");
+  renameSync(join(envDir, ".git-away"), join(envDir, ".git"));
+  expect(await eventsOf(harness, runId, "base_unavailable")).toHaveLength(1);
+  await driveToWorker(harness, runId);
+  const thread = await spawnRole(harness, runId, "worker");
+  put("src/a.ts");
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("no base commit");
+  expect(await eventsOf(harness, runId, "scope_rejected")).toMatchObject([{ kind: "git" }]);
+});
+
+test("a git failure refuses the report (fail closed)", async () => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("src/a.ts");
+  renameSync(join(envDir, ".git"), join(envDir, ".git-away"));
+  const result = await reportRole(harness, thread, "worker", OK);
+  renameSync(join(envDir, ".git-away"), join(envDir, ".git"));
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("could not read the git changes");
+  expect(await eventsOf(harness, runId, "scope_rejected")).toMatchObject([{ kind: "git" }]);
+});
+
+test("an environment without a path refuses the report (fail closed)", async () => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("src/a.ts");
+  const environment = { id: "env-1", path: "", branchName: "b", hostId: "host-1", status: "ready" };
+  harness.sdk.stub("environments.get", () => environment);
+  harness.sdk.stub("files.read", ({ path }: { path: string }) => {
+    const content = readFileSync(join(envDir, path), "utf8");
+    return { content, contentEncoding: "utf8", path, sha256: "x", sizeBytes: content.length };
+  });
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("no path");
+  expect(await eventsOf(harness, runId, "scope_rejected")).toMatchObject([{ kind: "git" }]);
+});
+
+test("paths with spaces and non-ASCII characters are checked", async () => {
+  const harness = await activate();
+  const { thread } = await workerAt(harness);
+  put("src/мой файл é.ts");
+  put("lib/мой файл é.ts");
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("lib/мой файл é.ts");
+  expect(result.text).not.toContain("src/мой");
+  rmSync(join(envDir, "lib/мой файл é.ts"));
+  expect((await reportRole(harness, thread, "worker", OK)).isError).toBe(false);
 });

@@ -355,13 +355,15 @@ export function registerTools(context: EngineContext): void {
         const excluded = [...profiles.roles.values()]
           .filter((entry) => entry.artifact)
           .map((entry) => artifactFor(run.task_key, entry.artifact!));
-        const result = await checkScope({
-          dir: environment.path ?? "",
-          base: run.base_sha,
-          planSha: run.plan_sha,
-          planText,
-          excluded,
-        });
+        const result = !environment.path
+          ? ({ ok: false, kind: "git", message: "the worktree has no path" } as const)
+          : await checkScope({
+              dir: environment.path,
+              base: run.base_sha,
+              planSha: run.plan_sha,
+              planText,
+              excluded,
+            });
         if (!result.ok) {
           if (result.kind === "violation") {
             return refuse(run, step, role.id, chain, { kind: "violation", files: result.files }, (count, max) =>

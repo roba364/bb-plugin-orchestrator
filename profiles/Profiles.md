@@ -95,6 +95,7 @@ When a role with `writes: true` (only the worker) reports `ok`, the plugin check
 - Scope format: the frontmatter key `scope` of `plan.md` is a non-empty list of picomatch globs relative to the repository root, without `./`, `/`, `!` or `..`. Write a directory as `dir/**`.
 - Contract: `plan.md` is pinned by its sha256 when the planner reports `ok`. The planner report is refused until `scope` is valid. A worker that edits `plan.md` afterwards, or a missing or invalid scope, refuses the report (fail closed).
 - Run files: `docs/orch/<KEY>/<artifact>` of every role of the run are never violations; any other path under `docs/orch` is checked like any other file.
+- Ignored files: files ignored by `.gitignore` are invisible to git and to the guard on purpose; they never reach a commit or a pull request.
 - Refusal: the report is not accepted. The tool returns the list of files, the step stays `running` and the same thread fixes the tree and reports again. Each refusal bumps the counter `<role>:scope` (separate from `<from>><to>` loops) and logs `scope_rejected`; the Manager hears nothing. The refusal after `max_rework` fails the step, logs `rework_limit`, blocks the run and raises a Needs you card.
 
 The shipper and the watcher are stubs until ORCH-6: they push nothing and open no pull request.

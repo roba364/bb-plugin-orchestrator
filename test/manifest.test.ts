@@ -1,13 +1,13 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
-test("declares the orchestrator plugin without skills", () => {
+test("declares the orchestrator plugin with the orchestrator skill", () => {
   const manifest = JSON.parse(readFileSync("package.json", "utf8"));
   expect(manifest).toMatchObject({
     name: "bb-plugin-orchestrator",
     bb: { name: "Orchestrator" },
     scripts: { test: "vitest run", typecheck: "tsc -p ." },
   });
-  expect(manifest.bb).not.toHaveProperty("skills");
-  if (existsSync("skills")) expect(readdirSync("skills")).toEqual([]);
+  expect(manifest.bb.skills).toEqual(["skills"]);
+  expect(existsSync("skills/orchestrator/SKILL.md")).toBe(true);
 });

@@ -26,12 +26,15 @@ test("registers no chief_ tools", async () => {
   expect(chiefTools).toEqual([]);
 });
 
-test("gives threads no plugin tools or skills", async () => {
+test("registers the orchestrator tools and a configuration provider", async () => {
   const { inspection } = await activate();
-  expect(inspection.registrations).toMatchObject({
-    agentTools: [],
-    agentConfigurationProvider: null,
-  });
+  expect(inspection.registrations.agentTools.map((tool) => tool.name).sort()).toEqual([
+    "orch_finish",
+    "orch_report",
+    "orch_spawn_role",
+    "orch_start_run",
+  ]);
+  expect(inspection.registrations.agentConfigurationProvider).not.toBeNull();
 });
 
 test("registers the orchestrator CLI without chief", async () => {

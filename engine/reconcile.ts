@@ -12,8 +12,10 @@ export async function reconcileRunningSteps(context: EngineContext): Promise<voi
     let error: string | null = null;
     try {
       const thread = await context.bb.sdk.threads.get({ threadId: step.thread_id });
-      if (thread.status === "idle") cause = "idle";
-      else if (thread.status === "error") cause = "failed";
+      const display = thread.runtime.displayStatus;
+      if (thread.status === "error" || display === "error" || thread.runtime.failure === "provisioning") {
+        cause = "failed";
+      } else if (thread.status === "idle" && display === "idle") cause = "idle";
       else continue;
     } catch (failure) {
       if (!isMissing(failure)) continue;

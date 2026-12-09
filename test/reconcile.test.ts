@@ -46,9 +46,16 @@ function sentToManager(harness: Harness): string[] {
     .filter((text) => text.includes('"thr-1"'));
 }
 
+const runtime = (displayStatus: string, failure: string | null = null) => ({ displayStatus, failure });
+
 test.each([
-  ["idle", (id: string) => ({ id, status: "idle" }), "idle"],
-  ["error", (id: string) => ({ id, status: "error" }), "failed"],
+  ["idle", (id: string) => ({ id, status: "idle", runtime: runtime("idle") }), "idle"],
+  ["error", (id: string) => ({ id, status: "error", runtime: runtime("error") }), "failed"],
+  [
+    "a provisioning failure",
+    (id: string) => ({ id, status: "pending", runtime: runtime("error", "provisioning") }),
+    "failed",
+  ],
 ])("a running step whose thread is %s is failed after a reload", async (_name, answer, cause) => {
   const { harness, runId, scout } = await seed();
   const { harness: fresh } = await reload(harness, ({ threadId }) => answer(threadId));
@@ -60,6 +67,7 @@ test.each([
   expect(message).toHaveLength(1);
   expect(message[0]).toContain("without a report");
   expect(message[0]).toContain("1 of 3");
+  expect(message[0]).not.toContain("orch_transition");
   expect(run.status).toBe("active");
 });
 
@@ -77,9 +85,23 @@ test("a running step whose thread is gone is failed after a reload", async () =>
 
 test("an active thread and a read error leave the step alone", async () => {
   const { harness, runId } = await seed();
-  const { harness: active } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "active" }));
+  const { harness: active } = await reload(harness, ({ threadId }) => ({
+    id: threadId,
+    status: "active",
+    runtime: runtime("active"),
+  }));
   expect((await getRun(active, runId)).steps[0].status).toBe("running");
-  const { harness: broken } = await reload(active, () => {
+  let current = active;
+  for (const [status, display] of [["pending", "waiting-for-host"], ["starting", "provisioning"], ["stopping", "stopping"]]) {
+    const { harness: waiting } = await reload(current, ({ threadId }) => ({
+      id: threadId,
+      status,
+      runtime: runtime(display),
+    }));
+    expect((await getRun(waiting, runId)).steps[0].status).toBe("running");
+    current = waiting;
+  }
+  const { harness: broken } = await reload(current, () => {
     throw new Error("network down");
   });
   expect((await getRun(broken, runId)).steps[0].status).toBe("running");
@@ -91,7 +113,7 @@ test("reported steps and finished runs are not polled", async () => {
   const first = await startRun(harness, "implement");
   const scout = await spawnRole(harness, first.runId, "scout");
   await reportRole(harness, scout, "scout");
-  const { calls } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle" }));
+  const { calls } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle", runtime: runtime("idle") }));
   expect(calls).toEqual([]);
 });
 
@@ -105,7 +127,7 @@ test("a blocked run is not polled", async () => {
   const fourth = await spawnRole(harness, runId, "scout");
   await settle(harness, fourth, "idle");
   expect((await getRun(harness, runId)).status).toBe("blocked");
-  const { calls } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle" }));
+  const { calls } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle", runtime: runtime("idle") }));
   expect(calls).toEqual([]);
 });
 
@@ -118,7 +140,7 @@ test("the fourth failure found by the reconcile blocks the run with a card", asy
   }
   await spawnRole(harness, runId, "scout");
   const before = await needsYou(harness);
-  const { harness: fresh } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle" }));
+  const { harness: fresh } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle", runtime: runtime("idle") }));
   expect(await getRun(fresh, runId)).toMatchObject({ status: "blocked" });
   expect(await needsYou(fresh)).toBe(before + 1);
 });

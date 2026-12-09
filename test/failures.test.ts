@@ -38,6 +38,9 @@ test("idle without a report fails the step, tells the Manager and counts a rewor
   expect(messages).toHaveLength(1);
   expect(messages[0]).toContain("without a report");
   expect(messages[0]).toContain("1 of 3");
+  expect(messages[0]).toContain("orch_spawn_role");
+  expect(messages[0]).toContain("orch_finish");
+  expect(messages[0]).not.toContain("orch_transition");
   const again = await tool(harness, "orch_spawn_role", { runId, role: "scout" });
   expect(again.isError).toBe(false);
   expect(JSON.parse(again.text).attempt).toBe(2);

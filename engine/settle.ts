@@ -38,6 +38,6 @@ export async function settleStep(
   await notifyManager(
     context,
     run,
-    `[orchestrator] ${key} · ${step.role} ended without a report (${cause}); attempt ${step.attempt} failed; rework ${count} of ${max}. Re-spawn ${step.role} with orch_spawn_role, or go back with orch_transition.`,
+    `[orchestrator] ${key} · ${step.role} ended without a report (${cause}); attempt ${step.attempt} failed; rework ${count} of ${max}. Re-spawn ${step.role} with orch_spawn_role, or end the run with orch_finish blocked.`,
   );
 }

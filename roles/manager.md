@@ -17,7 +17,7 @@ Steps:
    - back to an earlier role (marked `(rework)`): `orch_transition` with `to` and a `reason` that tells the role what to fix; the reason goes into its brief;
    - the end of the chain: `orch_finish` with `status: "done"`;
    - stuck, or the role cannot produce a usable artifact: `orch_finish` with `status: "blocked"` and a `reason`. `blocked` is allowed from any state.
-4. A message that a role ended without a report means that step failed: spawn the same role again with `orch_spawn_role`, or go back with `orch_transition`.
+4. A message that a role ended without a report means that step failed: spawn the same role again with `orch_spawn_role`, or end the run with `orch_finish` and `status: "blocked"`; a transition is refused until the role has reported.
 5. Never skip a role and never jump to a state that is not in `Allowed next`; the plugin refuses it. Three reworks in one loop are allowed, the fourth blocks the run and raises a card for the user.
 6. When the run ends, report the outcome to the user in one short message: task key, final status, artifact paths.
 

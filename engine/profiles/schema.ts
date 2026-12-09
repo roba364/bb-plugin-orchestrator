@@ -15,6 +15,7 @@ export type RoleDef = {
   reasoningLevel: "low" | "medium" | "high";
   skills: string[];
   writes: boolean;
+  longLived: boolean;
   artifact: string | null;
   verdictSpec: VerdictSpec | null;
   verdict: z.ZodType | null;
@@ -42,6 +43,7 @@ export const roleFrontmatter = z.strictObject({
   reasoning: z.enum(["low", "medium", "high"]),
   skills: z.array(z.string()).default([]),
   writes: z.boolean().default(false),
+  long_lived: z.boolean().default(false),
   artifact: z.string().min(1).optional(),
   verdict: z
     .strictObject({

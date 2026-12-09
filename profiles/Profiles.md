@@ -53,6 +53,7 @@ Role frontmatter:
 - `provider`, `model`, `reasoning` (`low`, `medium`, `high`): required.
 - `skills`: list of skill ids, default empty.
 - `writes`: whether the role may change source files, default `false`.
+- `long_lived`: the role's thread stays idle between messages and is not failed when it goes idle without a report; default `false`. Only the watcher sets it.
 - `artifact`: file the role writes under `docs/orch/<KEY>/`; required for roles used in a chain.
 - `verdict`: `status` lists allowed statuses; `fields` maps a field name to `{ type, required }` where `type` is `string`, `number`, `boolean` or `string[]`. A required string `summary` is mandatory.
 

@@ -77,6 +77,7 @@ function loadRole(id: string, text: string, errors: string[], file: string): Rol
     reasoningLevel: front.reasoning,
     skills: front.skills,
     writes: front.writes,
+    longLived: front.long_lived,
     artifact: front.artifact ?? null,
     verdictSpec,
     verdict: verdictSpec ? compileVerdict(verdictSpec) : null,

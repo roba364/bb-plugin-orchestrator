@@ -34,17 +34,9 @@ export function profiles() {
   return loaded;
 }
 
-export async function activate(): Promise<Harness> {
-  envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
-  host = createFakePluginHost({
-    pluginId: "orchestrator",
-    agentSkillIds: ["orchestrator"],
-    settings: { directWorktree: false },
-  });
-  await plugin(host.bb);
-  const harness = host.harness;
+export function stubSdk(harness: Harness, firstThread = 1): void {
   const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
-  let spawned = 0;
+  let spawned = firstThread - 1;
   harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
   harness.sdk.stub("threads.send", () => ({}));
   harness.sdk.stub("environments.experimental_create", () => environment);
@@ -54,6 +46,22 @@ export async function activate(): Promise<Harness> {
     const content = readFileSync(path, "utf8");
     return { content, contentEncoding: "utf8", path, sha256: "x", sizeBytes: content.length };
   });
+}
+
+export function adopt(next: NonNullable<typeof host>): void {
+  host = next;
+}
+
+export async function activate(): Promise<Harness> {
+  envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
+  host = createFakePluginHost({
+    pluginId: "orchestrator",
+    agentSkillIds: ["orchestrator"],
+    settings: { directWorktree: false },
+  });
+  await plugin(host.bb);
+  const harness = host.harness;
+  stubSdk(harness);
   return harness;
 }
 

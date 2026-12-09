@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
+import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
   findTask,
@@ -523,19 +524,8 @@ export function registerTools(context: EngineContext): void {
         }
         const checked = guarded(run, chain, status, "orch_finish");
         if ("error" in checked) return checked.error;
-        const task = await findTask(context, run.task_key);
-        if (!task) return fail(`task ${run.task_key} not found`);
-        try {
-          await tracker.call("updateTask", {
-            taskId: task.id,
-            status: "in_review",
-            authorName: "Orchestrator",
-          });
-        } catch (error) {
-          return fail(`could not update the task: ${reason(error)}`);
-        }
-        if (!store.finishRun(run.id, status)) return fail("the run is no longer active");
-        store.recordEvent(run.id, "run_finished", { status, reason: why ?? null, cause: "manager" });
+        const failure = await completeRun(context, run, "manager", why ?? null);
+        if (failure) return fail(failure);
         return succeed({ runId: run.id, status });
       } finally {
         release();

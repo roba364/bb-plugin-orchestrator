@@ -109,7 +109,7 @@ test("shipped profiles load without errors", () => {
   const result = loadProfiles(resolve("."));
   expect(result.ok).toBe(true);
   if (!result.ok) return;
-  expect([...result.roles.keys()].sort()).toEqual(["manager", "scout"]);
+  expect([...result.roles.keys()].sort()).toEqual(["manager", "planner", "reviewer", "scout", "shipper", "watcher", "worker"]);
   const research = result.chains.get("research")!;
   expect(research.states).toEqual(["scout", "done", "blocked"]);
   expect(research.states).not.toContain("manager");

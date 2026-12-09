@@ -126,7 +126,28 @@ function loadChains(
     for (const terminal of spec.terminals) {
       if (!known(terminal)) errors.push(`chain "${id}": unknown state "${terminal}" in terminals`);
     }
-    for (const [from, targets] of Object.entries(spec.transitions)) {
+    const transitions: Record<string, string[]> = {};
+    const conditions: Record<string, string> = {};
+    for (const [from, entries] of Object.entries(spec.transitions)) {
+      const targets: string[] = [];
+      for (const entry of entries) {
+        const to = typeof entry === "string" ? entry : entry.to;
+        if (targets.includes(to)) errors.push(`chain "${id}": duplicate transition ${from}>${to}`);
+        targets.push(to);
+        if (typeof entry === "string") continue;
+        conditions[`${from}>${to}`] = entry.when.status;
+        if (spec.terminals.includes(from)) {
+          errors.push(`chain "${id}": transition ${from}>${to}: when is allowed only on a non-terminal state`);
+          continue;
+        }
+        const statuses = roles.get(from)?.verdictSpec?.status;
+        if (statuses && !statuses.includes(entry.when.status)) {
+          errors.push(
+            `chain "${id}": transition ${from}>${to}: status "${entry.when.status}" is not a verdict status of role "${from}"`,
+          );
+        }
+      }
+      transitions[from] = targets;
       for (const state of [from, ...targets]) {
         if (!known(state)) errors.push(`chain "${id}": unknown state "${state}" in transitions`);
       }
@@ -146,7 +167,8 @@ function loadChains(
       initial: spec.initial,
       states: spec.states,
       terminals: spec.terminals,
-      transitions: spec.transitions,
+      transitions,
+      conditions,
       maxRework: spec.max_rework,
     });
   }

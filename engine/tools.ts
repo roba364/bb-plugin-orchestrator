@@ -14,6 +14,7 @@ import {
   type EngineContext,
 } from "./context";
 import { notifyManager } from "./notify";
+import { headOf } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
@@ -160,6 +161,7 @@ export function registerTools(context: EngineContext): void {
           }
           return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
         }
+        const baseSha = environment.path ? await headOf(environment.path) : null;
         const run = store.createRun({
           taskKey,
           chain: chain.id,
@@ -171,11 +173,13 @@ export function registerTools(context: EngineContext): void {
           projectId,
           profileVersion: profiles.version,
           profileSnapshot: JSON.stringify(profiles.files),
+          baseSha,
         });
         store.recordEvent(run.id, "worktree_created", {
           environmentId: environment.id,
           branchName: environment.branchName,
         });
+        if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
         store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
         return succeed({
           runId: run.id,

@@ -20,8 +20,8 @@ export type RunRow = {
   status: RunStatus;
   manager_thread_id: string;
   worktree_env_id: string;
-  worktree_path: string;
-  worktree_branch: string;
+  worktree_path: string | null;
+  worktree_branch: string | null;
   project_id: string;
   profile_version: string;
   pr_url: string | null;

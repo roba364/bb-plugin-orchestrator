@@ -64,18 +64,27 @@ export function registerTools(context: EngineContext): void {
       if (!projectId) return fail(UNLINKED_PROJECT);
       if (store.activeRunForTask(taskKey)) return fail(`task ${taskKey} already has an active run`);
       let environment;
+      let created;
       try {
-        environment = await awaitReadyEnvironment(
-          bb,
-          await bb.sdk.environments.experimental_create({
-            projectId,
-            name: `orch/${taskKey}`,
-            hold: "user",
-            wait: true,
-          }),
-        );
+        created = await bb.sdk.environments.experimental_create({
+          projectId,
+          name: `orch/${taskKey}`,
+          hold: "user",
+          wait: true,
+        });
       } catch (error) {
         return fail(`could not create the worktree: ${reason(error)}`);
+      }
+      try {
+        environment = await awaitReadyEnvironment(bb, created);
+      } catch (error) {
+        let cleanup = `the worktree ${created.id} was removed`;
+        try {
+          await bb.sdk.environments.delete({ environmentId: created.id });
+        } catch (cleanupError) {
+          cleanup = `cleanup of worktree ${created.id} failed (${reason(cleanupError)}); remove it manually`;
+        }
+        return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
       }
       const run = store.createRun({
         taskKey,

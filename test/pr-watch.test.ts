@@ -1,8 +1,28 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+
+const flags = vi.hoisted(() => ({ failUpdate: false }));
+
+vi.mock("../tracker/register", async (importActual) => {
+  const actual = await importActual<typeof import("../tracker/register")>();
+  return {
+    ...actual,
+    registerTracker: async (bb: Parameters<typeof actual.registerTracker>[0]) => {
+      const tracker = await actual.registerTracker(bb);
+      return {
+        ...tracker,
+        call: (method: string, input: unknown) =>
+          method === "updateTask" && flags.failUpdate
+            ? Promise.reject(new Error("tracker is down"))
+            : tracker.call(method, input),
+      };
+    },
+  };
+});
 
 import { failedCheck, failedStatus } from "./support/fake-gh";
 import {
   activate,
+  comments,
   driveTo,
   gh,
   getRun,
@@ -11,6 +31,7 @@ import {
   reportRole,
   spawnRole,
   startRun,
+  task,
   transition,
   useEngineHarness,
   type Harness,
@@ -208,4 +229,69 @@ test("a gh failure does not break the pass", async () => {
   gh.fail(false);
   await pass(harness);
   expect(sentTo(harness, watcher!)).toHaveLength(1);
+});
+
+async function needsYou(harness: Harness): Promise<number> {
+  return ((await harness.callRpc("attention")) as { needsYou: number }).needsYou;
+}
+
+test("a merged PR records the merge time and finishes the run", async () => {
+  const harness = await activate();
+  const { runId, watcher } = await watching(harness);
+  const managerBefore = sentTo(harness, "thr-1").length;
+  gh.pr({ state: "MERGED", mergedAt: "2026-12-09T12:00:00Z" });
+  await pass(harness);
+  const run = await getRun(harness, runId);
+  expect(run).toMatchObject({ status: "done", state: "done", mergedAt: Date.parse("2026-12-09T12:00:00Z") });
+  expect(run.finishedAt).not.toBeNull();
+  expect((await task(harness)).status).toBe("in_review");
+  expect((await comments(harness)).join("\n")).toContain(PR_URL);
+  const toManager = sentTo(harness, "thr-1").slice(managerBefore);
+  expect(toManager).toHaveLength(1);
+  expect(toManager[0]).toContain("merged");
+  expect(await eventsOf(harness, runId, "run_finished")).toMatchObject([{ status: "done", cause: "merged" }]);
+  expect(run.steps.at(-1)).toMatchObject({ role: "watcher", status: "reported", verdict: { status: "closed" } });
+  expect(JSON.stringify(harness.inspection.sdk.callsTo("threads.send"))).not.toContain("ended without a report");
+  expect(sentTo(harness, watcher!)).toHaveLength(0);
+  const calls = gh.calls().length;
+  await pass(harness);
+  expect(gh.calls()).toHaveLength(calls);
+});
+
+test("a merge is completed on the next pass when the task update failed", async () => {
+  const harness = await activate();
+  const { runId } = await watching(harness);
+  gh.pr({ state: "MERGED", mergedAt: "2026-12-09T12:00:00Z" });
+  flags.failUpdate = true;
+  try {
+    await pass(harness);
+    expect(await getRun(harness, runId)).toMatchObject({
+      status: "active",
+      state: "watcher",
+      mergedAt: Date.parse("2026-12-09T12:00:00Z"),
+    });
+    flags.failUpdate = false;
+    await pass(harness);
+  } finally {
+    flags.failUpdate = false;
+  }
+  expect(await getRun(harness, runId)).toMatchObject({ status: "done", state: "done" });
+  expect((await task(harness)).status).toBe("in_review");
+});
+
+test("a PR closed without merge blocks the run", async () => {
+  const harness = await activate();
+  const { runId } = await watching(harness);
+  const before = await needsYou(harness);
+  const managerBefore = sentTo(harness, "thr-1").length;
+  gh.pr({ state: "CLOSED", mergedAt: null });
+  await pass(harness);
+  const run = await getRun(harness, runId);
+  expect(run).toMatchObject({ status: "blocked", state: "blocked", mergedAt: null });
+  expect(await needsYou(harness)).toBe(before + 1);
+  expect((await comments(harness)).join("\n")).toContain("Run blocked");
+  expect(sentTo(harness, "thr-1").slice(managerBefore)).toHaveLength(1);
+  expect(sentTo(harness, "thr-1").at(-1)).toContain("closed without merge");
+  expect(run.steps.at(-1)).toMatchObject({ role: "watcher", status: "reported", verdict: { status: "closed" } });
+  expect(await eventsOf(harness, runId, "run_finished")).toMatchObject([{ status: "blocked", cause: "pr_closed" }]);
 });

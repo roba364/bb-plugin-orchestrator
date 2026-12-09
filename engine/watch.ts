@@ -1,4 +1,7 @@
-import type { EngineContext } from "./context";
+import { blockRun } from "./block";
+import { findTask, type EngineContext } from "./context";
+import { completeRun } from "./finish";
+import { notifyManager } from "./notify";
 import { feedbackMessage, newFeedback, readPr, readThreads } from "./pr";
 import type { RunRow } from "./store/runs";
 
@@ -31,8 +34,32 @@ export function createPrWatcher(context: EngineContext) {
   const lastPollError = new Map<string, string>();
   const lastDeliverError = new Map<string, string>();
 
+  async function finishMerged(run: RunRow): Promise<void> {
+    const failure = await completeRun(context, run, "merged");
+    if (failure) {
+      store.recordEvent(run.id, "merge_finish_failed", { reason: failure });
+      return;
+    }
+    try {
+      const task = await findTask(context, run.task_key);
+      if (!task) throw new Error(`task ${run.task_key} not found`);
+      await context.tracker.call("createComment", {
+        taskId: task.id,
+        body: `**PR merged**\n\n${run.pr_url}`,
+        notify: false,
+      });
+    } catch (error) {
+      store.recordEvent(run.id, "comment_failed", { reason: reasonOf(error) });
+    }
+    await notifyManager(context, run, `[orchestrator] ${run.task_key} · PR merged: ${run.pr_url}; the run is done`);
+  }
+
   async function pollRun(run: RunRow): Promise<void> {
     const url = run.pr_url!;
+    if (run.merged_at !== null) {
+      await finishMerged(run);
+      return;
+    }
     let view;
     let threads;
     try {
@@ -47,6 +74,19 @@ export function createPrWatcher(context: EngineContext) {
       return;
     }
     lastPollError.delete(run.id);
+    if (view.state === "MERGED" || view.mergedAt) {
+      const parsed = view.mergedAt ? Date.parse(view.mergedAt) : Number.NaN;
+      store.setMergedAt(run.id, Number.isNaN(parsed) ? Date.now() : parsed);
+      await finishMerged(store.getRun(run.id)!);
+      return;
+    }
+    if (view.state === "CLOSED") {
+      const reason = `the pull request was closed without merge: ${url}`;
+      if (await blockRun(context, run, reason, "pr_closed")) {
+        await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${reason}`);
+      }
+      return;
+    }
     const items = newFeedback(view, threads, store.deliveredKeys(run.id));
     if (items.length === 0) return;
     const step = store.runningStep(run.id);

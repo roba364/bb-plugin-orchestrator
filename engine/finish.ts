@@ -20,6 +20,7 @@ export async function completeRun(
     return `could not update the task: ${reasonOf(error)}`;
   }
   if (!store.finishRun(run.id, "done")) return "the run is no longer active";
+  closeResidentSteps(context, run, cause === "merged" ? "run finished: merged" : "run finished");
   store.recordEvent(run.id, "run_finished", {
     status: "done",
     reason,

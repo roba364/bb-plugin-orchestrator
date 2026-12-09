@@ -4,6 +4,7 @@ model: claude-sonnet-5-5 # temporary until ORCH-13
 reasoning: medium
 skills: []
 writes: false
+long_lived: true
 artifact: watch.md
 verdict:
   status: [ok]

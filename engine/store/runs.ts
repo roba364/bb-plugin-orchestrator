@@ -25,6 +25,8 @@ export type RunRow = {
   project_id: string;
   profile_version: string;
   profile_snapshot: string | null;
+  base_sha: string | null;
+  plan_sha: string | null;
   pr_url: string | null;
   merged_at: number | null;
   created_at: number;
@@ -65,6 +67,7 @@ export type NewRun = {
   projectId: string;
   profileVersion: string;
   profileSnapshot: string;
+  baseSha?: string | null;
 };
 
 export function createRunStore(db: EngineDb) {
@@ -84,8 +87,8 @@ export function createRunStore(db: EngineDb) {
     const id = randomUUID();
     db.prepare(
       `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
-         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, profile_snapshot, created_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, profile_snapshot, base_sha, created_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.taskKey,
@@ -98,9 +101,14 @@ export function createRunStore(db: EngineDb) {
       input.projectId,
       input.profileVersion,
       input.profileSnapshot,
+      input.baseSha ?? null,
       Date.now(),
     );
     return getRun(id)!;
+  }
+
+  function setPlanSha(runId: string, sha: string): void {
+    db.prepare("UPDATE orch_runs SET plan_sha = ? WHERE id = ?").run(sha, runId);
   }
 
   function getRun(id: string): RunRow | undefined {
@@ -246,6 +254,7 @@ export function createRunStore(db: EngineDb) {
     createManager,
     getManager,
     createRun,
+    setPlanSha,
     getRun,
     activeRunForTask,
     startStep,

@@ -14,6 +14,7 @@ import {
   type EngineContext,
 } from "./context";
 import { notifyManager } from "./notify";
+import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
@@ -49,6 +50,30 @@ export function registerTools(context: EngineContext): void {
     const step = store.latestStep(run.id);
     if (!step || step.role !== run.state || step.status !== "reported" || !step.verdict_json) return null;
     return { step, status: (JSON.parse(step.verdict_json) as { status: string }).status };
+  }
+
+  async function refuse(
+    run: RunRow,
+    step: StepRow,
+    role: string,
+    chain: ChainDef | undefined,
+    detail: { kind: "violation" | "plan" | "git"; files?: string[]; message?: string },
+    text: (count: number, max: number) => string,
+  ): Promise<PluginAgentToolResult> {
+    const max = chain?.maxRework ?? 0;
+    const count = store.bumpRework(run.id, `${role}:scope`);
+    store.recordEvent(run.id, "scope_rejected", { stepId: step.id, ...detail, count, max });
+    if (count <= max) return fail(text(count, max));
+    if (!store.failStep(step.id)) {
+      return fail(store.stepByThread(step.thread_id)?.status === "failed" ? "step failed" : "step already reported");
+    }
+    const loop = `${role}:scope`;
+    const why = `loop ${loop} passed ${max} refused reports`;
+    store.recordEvent(run.id, "rework_limit", { loop, count, max });
+    if (await blockRun(context, run, why, "rework_limit")) {
+      await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${why}`);
+    }
+    return fail(`run blocked: ${why}; the user was notified`);
   }
 
   function guarded(
@@ -160,6 +185,7 @@ export function registerTools(context: EngineContext): void {
           }
           return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
         }
+        const baseSha = environment.path ? await headOf(environment.path) : null;
         const run = store.createRun({
           taskKey,
           chain: chain.id,
@@ -171,11 +197,13 @@ export function registerTools(context: EngineContext): void {
           projectId,
           profileVersion: profiles.version,
           profileSnapshot: JSON.stringify(profiles.files),
+          baseSha,
         });
         store.recordEvent(run.id, "worktree_created", {
           environmentId: environment.id,
           branchName: environment.branchName,
         });
+        if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
         store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
         return succeed({
           runId: run.id,
@@ -292,6 +320,7 @@ export function registerTools(context: EngineContext): void {
       }
       const artifactPath = artifactFor(run.task_key, role.artifact);
       let environment;
+      let artifactText = "";
       try {
         environment = await bb.sdk.environments.get({ environmentId: run.worktree_env_id });
         const file = await bb.sdk.files.read({
@@ -300,6 +329,7 @@ export function registerTools(context: EngineContext): void {
           rootPath: environment.path ?? undefined,
         });
         if (file.content.trim().length === 0) throw new Error("artifact file is empty");
+        artifactText = file.content;
       } catch (error) {
         store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems: reason(error) });
         return fail(
@@ -307,11 +337,60 @@ export function registerTools(context: EngineContext): void {
         );
       }
       const checked = parsed.data as { status: string; summary: string };
+      const chain = profiles.chains.get(run.chain);
+      if (role.writes && checked.status === "ok") {
+        const planPath = artifactFor(run.task_key, "plan.md");
+        let planText: string | null = null;
+        try {
+          planText = (
+            await bb.sdk.files.read({
+              hostId: environment.hostId,
+              path: join(environment.path ?? "", planPath),
+              rootPath: environment.path ?? undefined,
+            })
+          ).content;
+        } catch {
+          planText = null;
+        }
+        const excluded = [...profiles.roles.values()]
+          .filter((entry) => entry.artifact)
+          .map((entry) => artifactFor(run.task_key, entry.artifact!));
+        const result = !environment.path
+          ? ({ ok: false, kind: "git", message: "the worktree has no path" } as const)
+          : await checkScope({
+              dir: environment.path,
+              base: run.base_sha,
+              planSha: run.plan_sha,
+              planText,
+              excluded,
+            });
+        if (!result.ok) {
+          if (result.kind === "violation") {
+            return refuse(run, step, role.id, chain, { kind: "violation", files: result.files }, (count, max) =>
+              `scope violation (rework ${count} of ${max}): outside the plan scope:\n${result.files.join("\n")}\nScope: ${result.scope.join(", ")}. Revert or move these changes inside the scope and call orch_report again; if the plan really needs them, report plan_invalid and list them in plan_issues.`,
+            );
+          }
+          return refuse(run, step, role.id, chain, { kind: result.kind, message: result.message }, (count, max) =>
+            result.kind === "plan"
+              ? `plan.md cannot be used as the scope contract (rework ${count} of ${max}): ${result.message}. Report plan_invalid so the planner fixes the plan.`
+              : `scope check failed (rework ${count} of ${max}): ${result.message}`,
+          );
+        }
+      }
+      if (role.id === "planner" && checked.status === "ok") {
+        const read = readScope(artifactText);
+        if (!read.ok) {
+          return refuse(run, step, role.id, chain, { kind: "plan", message: read.message }, (count, max) =>
+            `plan.md has no valid scope (rework ${count} of ${max}): ${read.message}. Fix the frontmatter and call orch_report again.`,
+          );
+        }
+      }
       if (!store.finishStep(step.id, checked, artifactPath)) {
         return fail(
           store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
         );
       }
+      if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
       store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
       const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
       const problems: string[] = [];
@@ -327,7 +406,6 @@ export function registerTools(context: EngineContext): void {
         store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
         problems.push(`comment failed: ${reason(error)}`);
       }
-      const chain = profiles.chains.get(run.chain);
       const allowed = chain ? nextAfterReport(chain, run.state, checked.status) : "";
       const notified = await notifyManager(
         context,

@@ -54,6 +54,8 @@ export const ENGINE_MIGRATIONS: string[] = [
      count INTEGER NOT NULL,
      PRIMARY KEY (run_id, loop)
    )`,
+  "ALTER TABLE orch_runs ADD COLUMN base_sha TEXT",
+  "ALTER TABLE orch_runs ADD COLUMN plan_sha TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

@@ -15,7 +15,7 @@ scope:
   - package-lock.json
   - test/**
 seams:
-  - "seam 1 — весь плагин через SDK testing host, на НАСТОЯЩЕМ временном git-репо. Каркас test/support/engine-harness.ts: activate() делает в envDir `git init` + начальный коммит (src/index.ts, src/util.ts, lib/other.ts, docs/notes.md); writeArtifact('planner') по умолчанию пишет валидный plan.md со scope ['src/**']; новые хелперы git(...args), planWith(scope), driveToWorker(harness, runId, plan?). Входы: orch_start_run, orch_spawn_role, orch_report (planner и worker), orch_transition, файловые правки и git-команды прямо в envDir. Выходы: результат orch_report (isError и текст с перечнем файлов), состояние шага и события через callRpc('orchGetRun'), threads.send Manager'у, комментарии задачи, callRpc('attention') для карточки Needs you, дальнейшие orch_transition. Файл: test/scope-guard.test.ts."
+  - "seam 1 — весь плагин через SDK testing host, на НАСТОЯЩЕМ временном git-репо. Каркас test/support/engine-harness.ts: activate() делает в envDir `git init` + начальный коммит (src/index.ts, src/util.ts, lib/other.ts, docs/notes.md); writeArtifact('planner') по умолчанию пишет валидный plan.md со scope ['src/**']; новые хелперы git(...args), planWith(scope), driveToWorker(harness, runId, plan?). Входы: orch_start_run, orch_spawn_role, orch_report (planner и worker; отказ planner'а при невалидном scope — D11), orch_transition, файловые правки и git-команды прямо в envDir. Выходы: результат orch_report (isError и текст с перечнем файлов), состояние шага и события через callRpc('orchGetRun'), threads.send Manager'у, комментарии задачи, callRpc('attention') для карточки Needs you, дальнейшие orch_transition. Файл: test/scope-guard.test.ts."
   - "Не проверяются напрямую: engine/scope.ts (readScope, changedPaths, checkScope), таблицы и колонки base_sha / plan_sha. Всё покрыто через orch_report на реальном git. Исключение — миграция в test/store.test.ts (старые строки orch_runs остаются читаемыми, base_sha и plan_sha у них NULL)."
   - "Поставляемые профили (seam 2): test/shipped-profiles.test.ts получает проверку «writes: true только у worker» — guard срабатывает по флагу writes, и ORCH-6 не должен незаметно получить guard у shipper."
 acceptance:
@@ -28,9 +28,11 @@ acceptance:
   - criterion: "Тест: удаление файла вне scope — нарушение."
     proof: "test/scope-guard.test.ts › 'deleting a file outside the scope is a violation': `git rm lib/other.ts` (закоммичено) и `rm docs/notes.md` (без коммита) → isError, перечень содержит удалённые пути. Удаление src/util.ts (внутри scope) проходит."
   - criterion: "Тест: plan.md без scope — отказ."
-    proof: "test/scope-guard.test.ts › 'a plan without a valid scope refuses the report (fail closed)' (параметризован): нет frontmatter; битый YAML; frontmatter без scope; scope — строка, а не список; scope: []; запись '!src/**'; запись '../x'; запись '/abs'; пустая запись; plan.md удалён → orch_report ok isError с причиной в тексте и подсказкой про plan_invalid, шаг running, журнал scope_rejected { kind: 'plan' }, ни один файл не оценивался как «внутри scope»."
+    proof: "test/scope-guard.test.ts › 'a plan without a valid scope refuses the report (fail closed)' (параметризован; план принят от planner'а, затем plan.md переписан или удалён до report'а worker'а): нет frontmatter; битый YAML; frontmatter без scope; scope — строка, а не список; scope: []; запись '!src/**'; запись '../x'; запись '/abs'; пустая запись; plan.md удалён → orch_report ok isError с причиной в тексте и подсказкой про plan_invalid, шаг running, журнал scope_rejected { kind: 'plan' }, ни один файл не оценивался как «внутри scope»."
   - criterion: "Тест: plan_invalid от worker ведёт run в planner."
     proof: "test/chains.test.ts › 'worker to planner needs a plan_invalid verdict' и 'loops count independently' (уже в ветке, ORCH-4) покрывают переход и счётчик worker>planner. Новый test/scope-guard.test.ts › 'plan_invalid skips the scope guard and sends the run to the planner': при файле вне scope worker отдаёт plan_invalid → report принят (guard не вызывался, нет scope_rejected), orch_transition к planner с reason проходит (rework, loop 'worker>planner', count 1), бриф planner'а содержит reason; после нового plan.md и report planner'а worker снова спавнится."
+  - criterion: "Решение пользователя: scope валидируется на ok-report planner'а."
+    proof: "test/scope-guard.test.ts › 'a planner report without a valid scope is refused in the planner thread': plan.md без scope (и с одной из невалидных записей) → orch_report planner'а isError с причиной и 'rework 1 of 3', шаг running, нет комментария задачи и сообщения Manager'у, `scope_rejected { kind: 'plan' }`; после исправления report проходит; четвёртый отказ → run blocked, Needs you +1, `rework_limit { loop: 'planner:scope' }`."
   - criterion: "Расширение (решение planner'а): служебные файлы run'а не считаются нарушением."
     proof: "test/scope-guard.test.ts › 'role artifacts of the run are not violations, other files under docs/orch are': не отслеживаемые docs/orch/OR-1/{research,plan,work,review}.md (как в живом прогоне) не попадают в перечень; docs/orch/OR-1/extra.txt и docs/orch/OR-2/work.md — попадают."
   - criterion: "Расширение (решение planner'а): worker не может расширить собственный контракт."
@@ -77,12 +79,13 @@ out_of_scope:
   2. `ls-files --others --exclude-standard -z` — не отслеживаемые файлы. Не отслеживаемый переименованный файл виден как «удалён старый + не отслеживаемый новый», поэтому оба пути проверяются и без индекса. Индекс guard не меняет.
   Пути — POSIX относительно корня репозитория. Результат — множество путей.
 - **D4 Служебные файлы run'а.** Из множества исключаются ровно `docs/orch/<KEY>/<artifact>` для каждого артефакта роли из снимка профилей run'а (`research.md`, `plan.md`, `work.md`, `review.md`, `ship.md`, `watch.md`), закоммиченные или нет. Любой другой путь под `docs/orch/…` (чужой ключ, лишний файл) оценивается как обычный. Роли и их тексты не меняются (кроме Q2).
-- **D5 Откуда plan.md и защита контракта.** Guard читает `docs/orch/<KEY>/plan.md` из worktree через `files.read` (как артефакты). Чтобы worker не расширил scope правкой plan.md, при каждом ok-report planner'а `sha256` содержимого сохраняется в `orch_runs.plan_sha` (новая колонка, перезапись при каждом новом report planner'а). Guard сверяет хэш текущего файла с `plan_sha`; расхождение или `NULL` — отказ (kind `plan`). Сам plan.md из D4 в перечень нарушений не попадает.
+- **D5 Откуда plan.md и защита контракта.** Guard читает `docs/orch/<KEY>/plan.md` из worktree через `files.read` (как артефакты). Чтобы worker не расширил scope правкой plan.md, при каждом принятом ok-report planner'а (после валидации по D11) `sha256` содержимого сохраняется в `orch_runs.plan_sha` (новая колонка, перезапись при каждом новом report planner'а). Guard сверяет хэш текущего файла с `plan_sha`; расхождение или `NULL` — отказ (kind `plan`). Сам plan.md из D4 в перечень нарушений не попадает. Порядок в `checkScope`: прочитать plan.md → `readScope` (D6) → сверка с `plan_sha` → diff.
 - **D6 Формат scope.** Во frontmatter plan.md ключ `scope`: непустой список строк-глобов picomatch (`{ dot: true }`), относительно корня репозитория, без `./`. Каталог пишется как `dir/**` (запись `dir` не покрывает файлы внутри). Недопустимо: пустой список, не строка, пустая строка, начало с `!`, `/`, `./`, сегмент `..`, обратный слэш, символ NUL. Остальные ключи (`ticket`, `seams`, `acceptance`, `out_of_scope`) guard не проверяет. Разбор: `splitFrontmatter` (экспортируется из `load.ts`) + zod `looseObject({ scope })`. Нет frontmatter, битый YAML, дубль ключа, нет `scope`, любая недопустимая запись — fail closed.
 - **D7 Что значит «доработка».** Нарушение не создаёт переход в Profiles (ребра `worker>worker` нет) и не кладёт report в журнал как принятый. Tool возвращает `isError` с перечнем файлов, шаг остаётся `running`, тот же worker-тред исправляет и вызывает `orch_report` снова (контекст и токены сохраняются). Каждый отказ guard'а — `store.bumpRework(runId, 'worker:scope')` (ключ `<role>:scope`, отдельный от `worker>worker`) и событие `scope_rejected { stepId, kind: 'violation' | 'plan' | 'git', files?, message?, count, max }`. Пока `count <= chain.maxRework`, Manager не получает сообщений (в журнале и комментариях нет «reported»). Текст отказа: `scope violation (rework N of M): outside the plan scope: <файлы по одному в строке>. Scope: <глобы>. Revert or move these changes inside the scope and call orch_report again; if the plan really needs them, report plan_invalid and list them in plan_issues.` Для kind `plan` — причина разбора + `report plan_invalid so the planner fixes the plan`. Для kind `git` — причина без совета.
 - **D8 Лимит.** `count > chain.maxRework` (четвёртый отказ при 3): `store.failStep`, событие `rework_limit { loop: 'worker:scope', count, max }`, `blockRun(…, 'rework_limit')` (комментарий задачи + карточка Needs you), `notifyManager('… run blocked: <причина>')`, tool возвращает `run blocked: …; the user was notified`. Если `failStep` вернул false (шаг уже failed) — `step failed`, как в остальном коде.
-- **D9 Подключение.** Новый `engine/scope.ts`: `readScope(text)`, `changedPaths(dir, base)`, `headOf(dir)`, `checkScope(input)`. В `tools.ts`: запись `base_sha` при старте, запись `plan_sha` при ok-report planner'а, вызов guard'а и хелпер `refuse(run, step, role, result)` (счётчик, событие, лимит). Хелпер универсален по роли — его же использует Q2.
+- **D9 Подключение.** Новый `engine/scope.ts`: `readScope(text)`, `changedPaths(dir, base)`, `headOf(dir)`, `checkScope(input)`. В `tools.ts`: запись `base_sha` при старте, запись `plan_sha` при принятом ok-report planner'а, валидация scope на report planner'а (D11), вызов guard'а worker'а и хелпер `refuse(run, step, role, result)` (счётчик, событие, лимит), общий для worker'а и planner'а.
 - **D10 Зависимость.** `picomatch` (`^4`) в dependencies, `@types/picomatch` в devDependencies. Свой glob-матчер не пишем.
+- **D11 Валидация scope на report planner'а (решение пользователя).** В `orch_report` для роли `planner` (статус `ok`) после проверки артефакта и до `store.finishStep` plan.md проходит `readScope` (D6). Ошибка — отказ тем же способом, что D7: `isError`, шаг `running`, planner чинит plan.md в своём треде и вызывает `orch_report` снова; счётчик `planner:scope`, событие `scope_rejected { kind: 'plan' }`, лимит и блокировка как в D8. Текст: `plan.md has no valid scope (rework N of M): <причина>. Fix the frontmatter and call orch_report again.` `plan_sha` пишется только принятому плану. Остальные ключи frontmatter (`seams`, `acceptance`, `out_of_scope`) не проверяются. Проверка guard'а worker'а (D5–D6) остаётся: fail closed не зависит от валидации planner'а.
 
 ## Матрица сценариев (всё seam 1 на реальном git, кроме S*)
 
@@ -101,6 +104,7 @@ out_of_scope:
 | 11 | lib/other.ts изменён в начальном коммите (до старта) | не в перечне; коммиты worker'а после старта — в перечне |
 | 12 | reviewer ok при грязном дереве; planner ok с лишним файлом | не проверяются |
 | 13 | Миграция: старая строка orch_runs | читается, base_sha / plan_sha NULL |
+| 14 | planner ok-report с plan.md без валидного scope; четыре отказа подряд | отказ в треде planner'а, шаг running; после правки report проходит; четвёртый отказ — blocked, Needs you +1 |
 | S1 | Реальный BB-worktree, реальные planner и worker | см. «Что проверяет Manager вручную» |
 
 ## Что проверяет Manager вручную (в testing host нельзя)
@@ -129,7 +133,7 @@ out_of_scope:
 Тесты сценариев 2, 3, 4, 5 (RED: report с файлом вне scope принимается; позитивные сценарии проходят уже сейчас — ожидаемо). GREEN: `engine/scope.ts` — `changedPaths` (D3: разбор `-z`, оба пути у `R*`/`C*`, объединение с `ls-files --others`), `checkScope` (picomatch по `readScope`), хук в `orch_report` между проверкой артефакта и `finishStep` для `role.writes && status === 'ok'`, хелпер `refuse` (счётчик `<role>:scope`, событие `scope_rejected`, текст D7). Лимит пока без блокировки.
 
 ### Шаг 4 — RED/GREEN, plan.md и контракт
-Тесты сценариев 6 и 7. GREEN: экспорт `splitFrontmatter` из `engine/profiles/load.ts`; `readScope` (D6, zod `looseObject`); запись `plan_sha` при ok-report planner'а (`node:crypto` sha256 по прочитанному `content`); сверка хэша в `checkScope`; тексты kind `plan`.
+Тесты сценариев 6 и 7. GREEN: экспорт `splitFrontmatter` из `engine/profiles/load.ts`; `readScope` (D6, zod `looseObject`); запись `plan_sha` при ok-report planner'а (`node:crypto` sha256 по прочитанному `content`; до шага 7 — безусловно); сверка хэша в `checkScope`; тексты kind `plan`.
 
 ### Шаг 5 — RED/GREEN, служебные файлы и охват ролей
 Тесты сценариев 8, 9, 12. GREEN: исключение `docs/orch/<KEY>/<artifact>` из D4 (по артефактам снимка профилей run'а); проверка, что ветка `plan_invalid`/не-writes ролей минует guard (если не работает — поправить условие хука).
@@ -137,11 +141,11 @@ out_of_scope:
 ### Шаг 6 — RED/GREEN, лимит
 Тест сценария 10. GREEN: в `refuse` при `count > chain.maxRework` — `failStep`, `rework_limit`, `blockRun`, `notifyManager` (D8). Независимость счётчиков проверяет отдельный тест: два отказа guard'а, затем idle без report → `rework 1 of 3` по `worker>worker`.
 
-### Шаг 7 — Q2 (только если подтверждено)
-Тест: planner ok-report с plan.md без scope → отказ, шаг running, `scope_rejected { kind: 'plan' }`, после правки проходит; четвёртый отказ блокирует run. GREEN: вызов `readScope` в `orch_report` для роли `planner` до `finishStep`, `refuse` с ключом `planner:scope`; `plan_sha` пишется только для валидного плана. Без Q2: `plan_sha` пишется всегда (шаг 4).
+### Шаг 7 — RED/GREEN, валидация scope на report planner'а (D11)
+Тест сценария 14: planner ok-report с plan.md без scope → отказ, шаг running, `scope_rejected { kind: 'plan' }`, 'rework 1 of 3', после правки проходит и `plan_sha` записан; четвёртый отказ блокирует run (Needs you +1). RED: report принимается. GREEN: вызов `readScope` в `orch_report` для роли `planner` до `finishStep`, `refuse` с ключом `planner:scope`; `plan_sha` пишется только для валидного плана (шаг 4 писал безусловно — условие сужается).
 
 ### Шаг 8 — документы и профили
-`test/shipped-profiles.test.ts` › 'only the worker writes'. `profiles/Profiles.md`: раздел «Scope guard» (когда срабатывает, база, формат scope, служебные файлы, лимит). Только при Q3: `roles/planner.md` — формат scope (`dir/**`, пути от корня репозитория, без `./`); `roles/worker.md` — что делать при отказе guard'а, и что plan.md не править. Версия профилей = git-коммит репо, существующие run'ы остаются на снимке.
+`test/shipped-profiles.test.ts` › 'only the worker writes'. `profiles/Profiles.md`: раздел «Scope guard» (когда срабатывает, база, формат scope, служебные файлы, лимит). `roles/planner.md` — формат scope (`dir/**`, пути от корня репозитория, без `./`); `roles/worker.md` — что делать при отказе guard'а, и что plan.md не править. Версия профилей = git-коммит репо, существующие run'ы остаются на снимке.
 
 ### Шаг 9 — проверка целиком
 `heavy npm test`, `heavy npm run typecheck`, `bb plugin build .` — 0. `git status` чист, `git log` только локальные коммиты, push не делался. В отчёте `work.md`: проверенное и не проверенное (список «Что проверяет Manager вручную»).
@@ -153,15 +157,17 @@ out_of_scope:
 - Отказ guard'а не создаёт переход и не вызывает `orch_transition`, поэтому правила Profiles.md и счётчики петель по рёбрам не затронуты; отдельный ключ `worker:scope` не делит счётчик с `worker>worker`.
 - Лимит и блокировка используют те же `blockRun`/`notifyManager`, что ORCH-4: карточка Needs you появляется и здесь.
 - База — коммит старта (D2): сценарий 11 проверяет это; run до миграции не имеет базы и отказывается по fail closed (out_of_scope).
-- Критерий «план без scope — отказ» выполняется в guard'е независимо от Q2; Q2 лишь ускоряет обнаружение.
-- Scope самого ORCH-5 включает `package.json` и `package-lock.json` (зависимость `picomatch`), чего не было в планах ORCH-3/4; других путей вне перечня шаги не трогают. `roles/*.md` и `Profiles.md` входят в scope, но роли правятся только при Q3.
+- Критерий «план без scope — отказ» выполняется в guard'е worker'а независимо от D11. Порядок в `checkScope`: прочитать plan.md → `readScope` → сверка с `plan_sha` → diff. Из-за D11 невалидный план от planner'а не принимается, поэтому сценарий 6 готовит случай так: planner сдаёт валидный план, затем plan.md переписывается (или удаляется) до report'а worker'а; разбор scope идёт раньше хэша, и причиной отказа в тесте будет именно невалидный scope. Сценарий 7 (валидный, но изменённый plan.md) упирается в хэш.
+- Scope самого ORCH-5 включает `package.json` и `package-lock.json` (зависимость `picomatch`), чего не было в планах ORCH-3/4; других путей вне перечня шаги не трогают. `roles/planner.md`, `roles/worker.md` и `Profiles.md` правятся в шаге 8.
 
 ## Отклонения от тикета и спеки
 
-Не заложено ни одно отклонение как решённое. Расширения сверх буквы тикета: D4/D5 (служебные файлы и хэш плана — следствие замечания Manager'а о неотслеживаемых артефактах и защита контракта), D10 (зависимость picomatch, как в черновом плане), правка каркаса тестов (шаг 1). Интерпретация «доработки» (D7) и два необязательных шага вынесены вопросами Q1–Q3.
+Не заложено ни одно отклонение как решённое. Расширения сверх буквы тикета, принятые пользователем: D4/D5 (служебные файлы и хэш плана), D10 (picomatch), правка каркаса тестов (шаг 1), D11 (валидация scope на report planner'а), правки `roles/planner.md` и `roles/worker.md` (шаг 8).
 
-## Открытые вопросы
+## Решения пользователя по вопросам плана
 
-1. **Q1 (D7): форма доработки.** По умолчанию: отказ в `orch_report` того же worker-треда, шаг остаётся running, отдельный счётчик `worker:scope`, Manager не вмешивается до блокировки. Альтернатива (ближе к «шаг failed» из settle): шаг failed, счётчик `worker>worker`, Manager спавнит нового worker'а; дороже по токенам, нужен новый текст в брифе. Рекомендация: по умолчанию.
-2. **Q2: валидация scope на report planner'а.** Битый plan.md обнаружится сразу (planner чинит в своём треде), а не после работы worker'а. Меняет поведение роли planner. Рекомендация: да (шаг 7).
-3. **Q3: правки текстов `roles/planner.md` и `roles/worker.md`** (формат scope, что делать при отказе, не править plan.md). Без них модели не знают формата. Рекомендация: да.
+1. Форма доработки (D7): отказ в `orch_report` того же worker-треда, шаг `running`, счётчик `worker:scope`, Manager не вмешивается до блокировки.
+2. Валидация scope на ok-report planner'а: да, безусловно (D11, шаг 7).
+3. Правки `roles/planner.md` и `roles/worker.md`: да (шаг 8).
+
+Открытых вопросов нет.

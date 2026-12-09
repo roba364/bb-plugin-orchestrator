@@ -111,6 +111,39 @@ export function createRunStore(db: EngineDb) {
     db.prepare("UPDATE orch_runs SET plan_sha = ? WHERE id = ?").run(sha, runId);
   }
 
+  function setPrUrl(runId: string, url: string): void {
+    db.prepare("UPDATE orch_runs SET pr_url = ? WHERE id = ?").run(url, runId);
+  }
+
+  function setMergedAt(runId: string, mergedAt: number): void {
+    db.prepare("UPDATE orch_runs SET merged_at = ? WHERE id = ?").run(mergedAt, runId);
+  }
+
+  function listWatchingRuns(): RunRow[] {
+    return db
+      .prepare(
+        "SELECT * FROM orch_runs WHERE status = 'active' AND state = 'watcher' AND pr_url IS NOT NULL ORDER BY created_at, rowid",
+      )
+      .all() as RunRow[];
+  }
+
+  function deliveredKeys(runId: string): Set<string> {
+    const rows = db.prepare("SELECT key FROM orch_pr_feedback WHERE run_id = ?").all(runId) as { key: string }[];
+    return new Set(rows.map((row) => row.key));
+  }
+
+  function markDelivered(runId: string, items: { key: string; kind: string }[], stepId: string): void {
+    const insert = db.prepare(
+      "INSERT OR IGNORE INTO orch_pr_feedback (run_id, key, kind, step_id, delivered_at) VALUES (?, ?, ?, ?, ?)",
+    );
+    const now = Date.now();
+    for (const item of items) insert.run(runId, item.key, item.kind, stepId, now);
+  }
+
+  function releaseFeedback(stepId: string): void {
+    db.prepare("DELETE FROM orch_pr_feedback WHERE step_id = ?").run(stepId);
+  }
+
   function getRun(id: string): RunRow | undefined {
     return db.prepare("SELECT * FROM orch_runs WHERE id = ?").get(id) as RunRow | undefined;
   }
@@ -255,6 +288,12 @@ export function createRunStore(db: EngineDb) {
     getManager,
     createRun,
     setPlanSha,
+    setPrUrl,
+    setMergedAt,
+    listWatchingRuns,
+    deliveredKeys,
+    markDelivered,
+    releaseFeedback,
     getRun,
     activeRunForTask,
     startStep,

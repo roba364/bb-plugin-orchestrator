@@ -69,7 +69,8 @@ test("worker to planner is conditional on plan_invalid in oneshot, implement and
   const { chains } = shipped();
   for (const id of CHAINS) {
     expect(chains.get(id)!.conditions["worker>planner"]).toBe("plan_invalid");
-    expect(Object.keys(chains.get(id)!.conditions)).toEqual(["worker>planner"]);
+    expect(chains.get(id)!.conditions["shipper>watcher"]).toBe("ok");
+    expect(Object.keys(chains.get(id)!.conditions).sort()).toEqual(["shipper>watcher", "worker>planner"]);
   }
 });
 

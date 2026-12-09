@@ -202,7 +202,11 @@ export async function reportRole(
   harness: Harness,
   threadId: string,
   role: string,
-  verdict: Record<string, unknown> = { status: "ok", summary: `${role} done` },
+  verdict: Record<string, unknown> = {
+    status: "ok",
+    summary: `${role} done`,
+    ...(role === "shipper" ? { pr_url: PR_URL } : {}),
+  },
   taskKey = "OR-1",
 ) {
   writeArtifact(role, undefined, taskKey);
@@ -235,7 +239,12 @@ export async function driveToWorker(harness: Harness, runId: string, plan = plan
     const threadId = await spawnRole(harness, runId, current);
     const written = current === "planner" ? plan : undefined;
     writeArtifact(current, written);
-    const result = await tool(harness, "orch_report", { verdict: { status: "ok", summary: `${current} done` } }, roleCtx(threadId));
+    const result = await tool(
+      harness,
+      "orch_report",
+      { verdict: { status: "ok", summary: `${current} done`, ...(current === "shipper" ? { pr_url: PR_URL } : {}) } },
+      roleCtx(threadId),
+    );
     expect(result.isError).toBe(false);
     index += 1;
     expect((await transition(harness, runId, states[index]!)).isError).toBe(false);

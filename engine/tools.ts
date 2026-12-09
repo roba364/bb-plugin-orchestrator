@@ -34,6 +34,8 @@ function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+const PR_URL_PATTERN = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
+
 function artifactFor(taskKey: string, artifact: string): string {
   return `docs/orch/${taskKey}/${artifact}`;
 }
@@ -281,6 +283,7 @@ export function registerTools(context: EngineContext): void {
                   : null,
               })),
               rollback: rollbackOf(run, profiles.roles),
+              prUrl: run.pr_url,
             }),
             parentNotifications: "off",
             pluginMetadata: { role: role.id, runId: run.id },
@@ -317,6 +320,14 @@ export function registerTools(context: EngineContext): void {
         const problems = describeIssues(parsed.error);
         store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
         return fail(`verdict does not match the role schema: ${problems}`);
+      }
+      const shipped = parsed.data as { status: string; pr_url?: string };
+      if (role.id === "shipper" && shipped.status === "ok" && !PR_URL_PATTERN.test(shipped.pr_url ?? "")) {
+        const problems = "pr_url must be https://github.com/<owner>/<repo>/pull/<number>";
+        store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
+        return fail(
+          `an ok report needs pr_url in the form https://github.com/<owner>/<repo>/pull/<number> (no query, no trailing slash); got ${JSON.stringify(shipped.pr_url ?? null)}. Fix it and call orch_report again`,
+        );
       }
       const artifactPath = artifactFor(run.task_key, role.artifact);
       let environment;
@@ -391,6 +402,7 @@ export function registerTools(context: EngineContext): void {
         );
       }
       if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
+      if (role.id === "shipper" && shipped.status === "ok") store.setPrUrl(run.id, shipped.pr_url!);
       store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
       const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
       const problems: string[] = [];
@@ -399,7 +411,9 @@ export function registerTools(context: EngineContext): void {
         if (!task) throw new Error(`task ${run.task_key} not found`);
         await tracker.call("createComment", {
           taskId: task.id,
-          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}`,
+          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
+            shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
+          }`,
           notify: false,
         });
       } catch (error) {

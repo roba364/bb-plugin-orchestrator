@@ -10,8 +10,8 @@ scope:
   - skills/**
   - test/**
 seams:
-  - "seam 2 — загрузчик профилей и поставляемые профили: test/profiles.test.ts (снимок профилей) и новый test/shipped-profiles.test.ts. Вход: каталог roles/ + profiles/Profiles.md (корень репо или фикстура). Выход: loadProfiles(root) и loadProfilesFromSnapshot(snapshot, version) → { ok: true, roles, chains, version, files } | { ok: false, errors }. Покрывает: в каждой цепочке кроме research есть planner перед worker; в implement и bugfix нет worker → shipper, в oneshot есть; обратные рёбра и max_rework: 3; у каждой роли цепочки есть verdict, artifact и непустое тело; из initial достижим done; снимок даёт те же роли и цепочки, что и каталог, и не зависит от последующих правок каталога."
-  - "seam 1 — весь плагин через SDK testing host. Общий каркас test/support/engine-harness.ts (выносится из test/engine.test.ts без смены поведения). Входы: harness.callAgentTool('orch_*', …), harness.runCli(['start', …]), harness.emitThreadEvent('thread.idle' | 'thread.failed', { thread: makeThreadResponse({ id }), … }), harness.resolveAgentConfiguration(…). Выходы: callsTo('threads.spawn' | 'threads.send' | 'environments.experimental_create'), комментарии и статус задачи через callRpc('listComments' | 'getTaskByKey'), состояние run и журнал через callRpc('orchGetRun'), карточка Needs you через callRpc('attention' | 'list'), результаты tools. Файлы: test/chains.test.ts, test/failures.test.ts, test/reports.test.ts, test/races.test.ts, test/profile-versions.test.ts; регрессия — правка test/engine.test.ts только в ассертах выдачи tools."
+  - "seam 2 — загрузчик профилей и поставляемые профили: test/profiles.test.ts (снимок профилей) и новый test/shipped-profiles.test.ts. Вход: каталог roles/ + profiles/Profiles.md (корень репо или фикстура). Выход: loadProfiles(root) и loadProfilesFromSnapshot(snapshot, version) → { ok: true, roles, chains, version, files } | { ok: false, errors }. Покрывает: условие перехода `when` (разбор в `conditions`, ошибки: неизвестный статус роли, дубль цели; фикстуры test/fixtures/profiles/when-ok, when-unknown-status, when-duplicate); в каждой цепочке кроме research есть planner перед worker; в implement и bugfix нет worker → shipper, в oneshot есть; обратные рёбра и max_rework: 3; у каждой роли цепочки есть verdict, artifact и непустое тело; из initial достижим done; снимок даёт те же роли и цепочки, что и каталог, и не зависит от последующих правок каталога."
+  - "seam 1 — весь плагин через SDK testing host. Общий каркас test/support/engine-harness.ts (выносится из test/engine.test.ts без смены поведения). Входы: harness.callAgentTool('orch_*', …), harness.runCli(['start', …]), harness.emitThreadEvent('thread.idle' | 'thread.failed', { thread: makeThreadResponse({ id }), … }), harness.resolveAgentConfiguration(…). Выходы: callsTo('threads.spawn' | 'threads.send' | 'environments.experimental_create'), комментарии и статус задачи через callRpc('listComments' | 'getTaskByKey'), состояние run и журнал через callRpc('orchGetRun'), карточка Needs you через callRpc('attention' | 'list'), результаты tools. Файлы: test/chains.test.ts, test/failures.test.ts, test/reconcile.test.ts (перезагрузка плагина через harness.lifecycle.reload(plugin) на той же БД и harness.runService('orch-reconcile'), стаб threads.get), test/reports.test.ts, test/races.test.ts, test/profile-versions.test.ts; регрессия — правка test/engine.test.ts только в ассертах выдачи tools."
   - "profile-versions.test.ts подменяет корень профилей через vi.mock('../engine/profiles/root') на временный git-репо с копией roles/ и profiles/: в продакшн-коде нет настройки корня ради тестов."
   - "Не проверяются напрямую: таблицы, store, чистые функции engine/transitions.ts. Они покрыты через tools. Исключение — миграция orch_runs/orch_reworks в test/store.test.ts (старые строки остаются читаемыми)."
 acceptance:
@@ -39,19 +39,24 @@ acceptance:
     proof: "test/reports.test.ts (см. критерий про дубль и чужой report)."
   - criterion: "Новые роли planner, worker, reviewer и заглушки shipper, watcher описаны в roles/, во frontmatter claude-code / claude-sonnet-5-5 / medium с пометкой 'temporary until ORCH-13'; цепочки oneshot, implement, bugfix описаны в Profiles.md."
     proof: "test/shipped-profiles.test.ts (загрузка без ошибок, состав цепочек, наличие verdict и artifact у ролей); grep -c 'temporary until ORCH-13' roles/*.md даёт по 1 в каждом из planner, worker, reviewer, shipper, watcher (шаг 12)."
+  - criterion: "Сверка running-шагов при активации плагина: тред уже idle/failed (или отсутствует) → шаг failed, доработка, сообщение Manager'у, как при живом событии (решение пользователя 2026-12-09)."
+    proof: "test/reconcile.test.ts: run со шагом running, harness.lifecycle.reload(plugin), threads.get → idle / error / not found, runService('orch-reconcile'): шаг failed, count 1 of 3, threads.send на Manager'а; тред active и ошибка чтения threads.get не трогают шаг; reported-шаги и завершённые run'ы не опрашиваются; четвёртый сбой блокирует run с карточкой."
+  - criterion: "Карточка Needs you и при orch_finish(status: blocked) через тот же blockRun (решение пользователя 2026-12-09)."
+    proof: "test/chains.test.ts › 'finish blocked goes through blockRun and raises a Needs you card': attention +1, комментарий с причиной, run blocked, run_finished { status: 'blocked', cause: 'manager' }."
+  - criterion: "worker → planner разрешён только если последний вердикт worker'а plan_invalid: условие в Profiles.md, загрузчик валидирует, guard проверяет (решение пользователя 2026-12-09)."
+    proof: "test/profiles.test.ts (when-ok, when-unknown-status, when-duplicate) и test/shipped-profiles.test.ts (conditions['worker>planner'] === 'plan_invalid' в oneshot, implement, bugfix); test/chains.test.ts › 'worker to planner needs a plan_invalid verdict': после worker ok отказ, transition_rejected { reason: 'condition_not_met', required: 'plan_invalid', actual: 'ok' }, state и счётчик прежние; после plan_invalid проходит как доработка loop 'worker>planner'."
   - criterion: "Ручной прогон Manager'ом: oneshot/implement-задача проходит цепочку до заглушек shipper и watcher; реальные thread.idle/thread.failed; карточка Needs you на реальной доске."
     proof: "Не автоматизируется. Раздел «Ручной прогон»; результаты Manager прикладывает к тикету."
 out_of_scope:
   - "ORCH-5: проверка diff против scope из plan.md. Здесь planner только пишет plan.md с ключами scope, seams, acceptance, out_of_scope."
   - "ORCH-6: настоящие shipper и watcher, PR, prUrl, время merge, сервис опроса PR, уборка worktree. Заглушки не пушат и не открывают PR."
-  - "ORCH-7: триаж, grill, режим эпика, свободный текст. Выбор цепочки в ручном прогоне — вопрос 2."
+  - "ORCH-7: триаж, grill, режим эпика, свободный текст. Выбор цепочки в ручном прогоне — флаг `--chain` (решение пользователя), триаж остаётся в ORCH-7."
   - "ORCH-8/ORCH-9: вкладки UI; orchGetRun не расширяется."
   - "ORCH-10: metrics-запрос, ранжирование ролей. Журнал пишется, запросов поверх него нет; токены не заполняются."
   - "ORCH-13: выбор моделей и reasoning по A/B; применение поля skills во frontmatter (configure по-прежнему выдаёт skills: [], тела ролей называют навыки словами)."
   - "Разблокировка blocked run (tool или команда): после блокировки пользователь решает вне плагина; новый run по задаче допускается, потому что проверяется только active."
-  - "Сверка running-шагов после перезапуска плагина (события idle/failed за время простоя теряются): вопрос 4."
   - "Таймауты зависшей роли без idle/failed."
-  - "Условие перехода по статусу вердикта (например worker → planner только при plan_invalid): guard опирается на Profiles.md, как в спеке (вопрос 5)."
+  - "Условия `when` на других рёбрах (например worker → reviewer только при ok): механизм общий, но в поставляемых профилях условие стоит только на worker → planner."
   - "push, PR, GitHub."
 ---
 
@@ -68,24 +73,26 @@ out_of_scope:
 ## Решения
 
 **D1. Формат переходов и обратных рёбер.** Новых ключей в `Profiles.md` нет. `transitions` остаётся картой `состояние → допустимые следующие`; обратное ребро — переход к состоянию, которое стоит **раньше** текущего в `states`, при условии что оба нетерминальные (спека: «backwards in chain order counts as rework»). Терминалы идут в конце `states`. `blocked` указан в `transitions` каждого нетерминального состояния; `done` — только у `watcher` (в research — у `scout`). Правило описывается в теле `Profiles.md`.
+- **Условие перехода.** Элемент списка `transitions` — строка или объект `{ to: <состояние>, when: { status: <статус вердикта роли from> } }`. Пример: `worker: [reviewer, { to: planner, when: { status: plan_invalid } }, blocked]`. `ChainDef.transitions` остаётся `Record<string, string[]>` (цели), условия лежат в новом `ChainDef.conditions: Record<string, string>` с ключом `<from>><to>` и значением-статусом. Загрузчик: `when` допустим только у нетерминального `from`; `status` должен входить в `verdict.status` роли `from`, иначе ошибка `chain "X": transition worker>planner: status "s" is not a verdict status of role "worker"`; повтор одной цели у одного `from` — ошибка `duplicate transition`.
 
 **D2. Что такое «петля» и как считаются доработки.**
 - Петля = обратное ребро `<from>><to>` (`reviewer>worker`, `worker>planner`, `watcher>worker`). Счётчик ведётся на run и петлю: таблица `orch_reworks(run_id, loop, count)`.
 - Переход по обратному ребру увеличивает счётчик на 1. Если новое значение `> max_rework` цепочки, run блокируется (D6), переход не применяется. С `max_rework: 3` три доработки проходят, четвёртая блокирует.
 - Шаг без report (D5) увеличивает счётчик петли `<role>><role>` (повтор той же роли), порог тот же.
-- Счётчики разных петель независимы: три круга `reviewer>worker` не мешают `worker>planner` и `watcher>worker` (PR-замечания не гасятся прошлым ревью). Это интерпретация спеки, вопрос 1.
+- Счётчики разных петель независимы: три круга `reviewer>worker` не мешают `worker>planner` и `watcher>worker` (PR-замечания не гасятся прошлым ревью). Это интерпретация спеки, подтверждена пользователем.
 - Обратный переход требует `reason` (причина попадает в бриф, D7); без него отказ без подсчёта.
 
 **D3. Tool `orch_transition({ runId, to, reason? })` (только Manager этого run).** Правило проверяется одним синхронным блоком (без `await` между проверкой и записью):
 1. run `active`, нет резерва на run (D8), нет шага `running`;
-2. `to ∈ transitions[run.state]` по определениям из снимка run (D4); иначе отказ + событие `transition_rejected { from, to, allowed, reason: 'not_allowed', tool }`; текст ошибки содержит список разрешённых целей;
+2. `to ∈ transitions[run.state]` по определениям из снимка run (D4); иначе отказ + событие `transition_rejected { from, to, allowed, reason: 'not_allowed', tool }`; текст ошибки содержит список разрешённых целей, цели с условием помечены `(only after <from> reports <status>)`;
 3. последний шаг run принадлежит `run.state` и имеет статус `reported`; иначе отказ + `transition_rejected { reason: 'step_not_reported' }` (запрет пропуска роли: нельзя пройти planner без запуска planner);
-4. цель терминальная → отказ «use orch_finish» без события (переход допустим, неверен инструмент);
-5. обратное ребро: нужен `reason`, затем счётчик (D2); иначе прямой переход;
-6. `moveRun` (compare-and-set по `state` и `status = 'active'`) и событие `transition { from, to, rework, loop, count, reason }`.
+4. условие: если у ребра есть `conditions['<from>><to>']`, статус вердикта последнего шага (`verdict_json.status`) должен совпасть; иначе отказ + `transition_rejected { reason: 'condition_not_met', required, actual }` и текст «<to> is allowed only after <from> reports <status> (last verdict: <actual>)»;
+5. цель терминальная → отказ «use orch_finish» без события (переход допустим, неверен инструмент);
+6. обратное ребро: нужен `reason`, затем счётчик (D2); иначе прямой переход;
+7. `moveRun` (compare-and-set по `state` и `status = 'active'`) и событие `transition { from, to, rework, loop, count, reason }`.
 - `orch_spawn_role`: роль `!== run.state` → отказ + `transition_rejected { reason: 'role_not_current', from: run.state, to: role, allowed: [run.state] }`; кроме того роль уже отчиталась в этом посещении состояния (последний шаг run — `reported` этой роли) → отказ «transition first». Повторный spawn после `failed` разрешён.
-- `orch_finish`: статус вне `transitions[run.state]` → `transition_rejected { reason: 'not_allowed', tool: 'orch_finish' }`; `done` требует, чтобы последний шаг run принадлежал `run.state` и был `reported`; `blocked` идёт через `blockRun` (D6).
-- Сообщение Manager'у после report: `Allowed next: reviewer, planner (rework), blocked`.
+- `orch_finish`: статус вне `transitions[run.state]` → `transition_rejected { reason: 'not_allowed', tool: 'orch_finish' }`; `done` требует, чтобы последний шаг run принадлежал `run.state` и был `reported`; условие `when` проверяется так же, как в `orch_transition` (общая функция `decide`); `blocked` идёт через `blockRun` (D6).
+- Сообщение Manager'у после report: `Allowed next: reviewer, planner (rework), blocked`; цели, чьё условие не выполнено только что отданным вердиктом, не показываются (после `worker ok` planner не в списке, после `plan_invalid` в списке).
 
 **D4. Профили run закреплены снимком.**
 - `loadProfiles(root)` возвращает дополнительно `files` — исходные тексты `Profiles.md` и `roles/*.md` (`{ profiles: string, roles: Record<string, string> }`). Разбор вынесен в `parseProfiles(files, version)`; `loadProfiles` = чтение файлов + `git rev-parse HEAD` + `parseProfiles`. Сообщения об ошибках загрузки не меняются.
@@ -102,7 +109,13 @@ out_of_scope:
 - Run остаётся в том же state; шаг `failed` не блокирует повторный `orch_spawn_role`. Прямой переход из state с `failed` последним шагом запрещён (D3 п. 3). Обратный тоже: Manager сначала повторяет роль.
 - Поздний `orch_report` от треда с `failed` шагом отклоняется («step already failed»).
 
-**D6. `blockRun(context, run, reason, cause)` (`engine/block.ts`).** CAS `active → blocked` (`state = 'blocked'`, `finished_at`); при успехе: событие `run_finished { status: 'blocked', reason, cause }`; комментарий на задаче `**Run blocked**\n\n<reason>` (сбой → `comment_failed`); карточка `context.needsYou({ task: <KEY>, question: 'Run <id8> of <KEY> is blocked: <reason>', taskKey, threadId: manager, projectId })` (сбой → `needs_you_failed`). Вызывается из лимита доработок, из D5 и из `orch_finish(blocked)`. Последнее расширение сверх тикета (история 30 требует карточку для любого blocked): вопрос 3.
+**D5a. Сверка running-шагов при активации (решение пользователя 2026-12-09).**
+- `engine/settle.ts`: общая функция `settleStep(context, step, cause, error)` (шаги 2–3 из D5: `failStep`, `step_failed`, счётчик, сообщение или `blockRun`); её зовут живые обработчики и сверка. Причина `cause`: `idle`, `failed` или `missing`.
+- `engine/reconcile.ts`: `reconcileRunningSteps(context)`: для каждого шага `running` (`store.listRunningSteps()` только по run со статусом `active`) читает `bb.sdk.threads.get({ threadId })`; статус `idle` → `idle`, `error` → `failed`, ошибка «тред не найден» (форму ошибки worker берёт из типов SDK и использует в стабе теста) → `missing`; `active`, `pending`, `starting`, `stopping` и любая другая ошибка чтения шаг не трогают (повтор при следующей активации).
+- Запуск: `bb.background.service('orch-reconcile', { start })` в `engine/index.ts`. Сервис стартует после фабрики, когда `bb.sdk` доступен; прямой вызов SDK внутри фабрики не используется. Один проход за запуск сервиса, без таймера.
+- Гонка с живым событием безопасна: `failStep` — CAS, проигравший выходит.
+
+**D6. `blockRun(context, run, reason, cause)` (`engine/block.ts`).** CAS `active → blocked` (`state = 'blocked'`, `finished_at`); при успехе: событие `run_finished { status: 'blocked', reason, cause }`; комментарий на задаче `**Run blocked**\n\n<reason>` (сбой → `comment_failed`); карточка `context.needsYou({ task: <KEY>, question: 'Run <id8> of <KEY> is blocked: <reason>', taskKey, threadId: manager, projectId })` (сбой → `needs_you_failed`). Вызывается из лимита доработок, из D5 и из `orch_finish(blocked)`. Карточка и при `orch_finish(blocked)` — решение пользователя (история 30).
 - `needsYou` инъецируется: `registerEngine(bb, { tracker, needsYou })`; в `server.ts` — обёртка над `insertItem` с `kind: 'ack'`, `askedBy: 'Orchestrator'`, `urgent: false`, `notify: true`, `threadId` Manager'а.
 
 **D7. Бриф следующей роли (история 18).** `buildBrief` получает `earlier` и `rollback`:
@@ -128,15 +141,15 @@ out_of_scope:
   | Цепочка | `states` | `transitions` |
   |---|---|---|
   | research | как в ORCH-3 | как в ORCH-3 |
-  | oneshot | `[scout, planner, worker, shipper, watcher, done, blocked]` | scout: planner, blocked; planner: worker, blocked; worker: shipper, planner, blocked; shipper: watcher, blocked; watcher: done, worker, blocked |
-  | implement | `[scout, planner, worker, reviewer, shipper, watcher, done, blocked]` | scout: planner, blocked; planner: worker, blocked; worker: reviewer, planner, blocked; reviewer: shipper, worker, blocked; shipper: watcher, blocked; watcher: done, worker, blocked |
+  | oneshot | `[scout, planner, worker, shipper, watcher, done, blocked]` | scout: planner, blocked; planner: worker, blocked; worker: shipper, planner (when plan_invalid), blocked; shipper: watcher, blocked; watcher: done, worker, blocked |
+  | implement | `[scout, planner, worker, reviewer, shipper, watcher, done, blocked]` | scout: planner, blocked; planner: worker, blocked; worker: reviewer, planner (when plan_invalid), blocked; reviewer: shipper, worker, blocked; shipper: watcher, blocked; watcher: done, worker, blocked |
   | bugfix | как implement (отдельный ключ, дубль записан явно) | как implement |
 
-  `initial: scout`, `terminals: [done, blocked]`. `scout → blocked` покрывает `not_reproducible` (история 22).
-- `roles/manager.md` обобщается: после отчёта роли Manager читает `Allowed next`, вперёд идёт `orch_transition`, назад — `orch_transition` с `reason`, в конец — `orch_finish`; `blocked` разрешён из любого состояния; пропускать роли нельзя. Выбор цепочки — вопрос 2.
+  `initial: scout`, `terminals: [done, blocked]`. Условие `when: { status: plan_invalid }` стоит только на `worker → planner` (во всех трёх цепочках). `scout → blocked` покрывает `not_reproducible` (история 22).
+- `roles/manager.md` обобщается: после отчёта роли Manager читает `Allowed next`, вперёд идёт `orch_transition`, назад — `orch_transition` с `reason`, в конец — `orch_finish`; `blocked` разрешён из любого состояния; пропускать роли нельзя. Цепочку Manager получает из промпта `start` (`--chain`, по умолчанию `research`).
 - `engine/start.ts`: список tools в промпте Manager'а дополняется `orch_transition`.
 
-**D10. Что хранится в БД (миграции дописываются в конец `ENGINE_MIGRATIONS`).** `ALTER TABLE orch_runs ADD COLUMN profile_snapshot TEXT`; `CREATE TABLE IF NOT EXISTS orch_reworks (run_id TEXT NOT NULL REFERENCES orch_runs(id), loop TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (run_id, loop))`. Дополнения стора: `bumpRework`, `failStep`, `latestStep`, `stepByThread`, `moveRun`, `blockRun`, `finishRun`, `latestEvent`; `finishStep` возвращает `boolean`; `createRun` принимает `profileSnapshot`; `setRunState` удаляется (заменён CAS-методами).
+**D10. Что хранится в БД (миграции дописываются в конец `ENGINE_MIGRATIONS`).** `ALTER TABLE orch_runs ADD COLUMN profile_snapshot TEXT`; `CREATE TABLE IF NOT EXISTS orch_reworks (run_id TEXT NOT NULL REFERENCES orch_runs(id), loop TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY (run_id, loop))`. Дополнения стора: `bumpRework`, `failStep`, `listRunningSteps`, `latestStep`, `stepByThread`, `moveRun`, `blockRun`, `finishRun`, `latestEvent`; `finishStep` возвращает `boolean`; `createRun` принимает `profileSnapshot`; `setRunState` удаляется (заменён CAS-методами).
 
 ## Матрица сценариев (всё через seam 1, кроме S*)
 
@@ -161,6 +174,10 @@ out_of_scope:
 | C1 | два параллельных `orch_start_run` | один успех, один `experimental_create` | RED |
 | C2 | два параллельных `orch_spawn_role` | один spawn, один шаг | RED |
 | C3 | сбой `experimental_create` / `threads.spawn`, затем повтор | повтор проходит | green после C1/C2 |
+| T9 | worker ok → planner; затем plan_invalid → planner | первое отказ `condition_not_met`, state и счётчик прежние; второе доработка `worker>planner` count 1; Allowed next без planner после ok | RED |
+| T10 | `orch_finish(blocked)` | карточка, комментарий, `run_finished` cause manager | RED |
+| X1–X6 | сверка при активации (idle / error / not found / active / ошибка чтения / reported и завершённые / четвёртый сбой) | см. acceptance | RED |
+| L2 | `when` в загрузчике | разбор в `conditions`; неизвестный статус и дубль цели — ошибки | RED |
 | C4 | `thread.idle`, пришедший пока `threads.spawn` ещё выполняется | шаг записан и затем помечен failed | зависит от хоста, см. шаг 8 |
 | P1 | битые профили | `orch_start_run` и `start` отказывают с ошибками, ничего не создано | green сразу (характеризация) |
 | P2 | правка роли и цепочки после старта (без коммита и с коммитом) | in-flight run: прежние model/бриф/переходы; новый run: новые; `profileVersion` у нового другой после коммита | RED |
@@ -178,7 +195,7 @@ out_of_scope:
 3. Карточка Needs you на реальной доске и уведомление (`notify`); поведение при закрытии карточки пользователем.
 4. Полный прогон oneshot (и implement) на тривиальной задаче проекта OR: planner пишет `plan.md` в ожидаемом формате, worker коммитит в ветку worktree, reviewer находит замечание, возврат worker'у, бриф содержит причину, заглушки shipper и watcher ничего не пушат, `orch_finish` ставит `in_review`.
 5. Реальный лимит доработок: искусственно три `rework` подряд, четвёртая блокирует.
-6. Перезагрузка плагина (`bb plugin reload`) посреди run: run, снимок и шаг в БД сохраняются; `orch_report` роли проходит; события, потерянные за время простоя, не обрабатываются (вопрос 4).
+6. Перезагрузка плагина (`bb plugin reload`) посреди run: run, снимок и шаг в БД сохраняются; `orch_report` роли проходит; роль, ушедшая в idle без report за время перезагрузки, помечается failed сервисом `orch-reconcile` (проверить на реальном `bb.sdk`: сервис стартует после фабрики, `threads.get` отвечает; статус свежеспавненного треда не `idle`).
 7. Правка роли или `Profiles.md` посреди run в установленном плагине: идущий run продолжает по снимку.
 8. Модели `claude-sonnet-5-5` / `medium` принимаются хостом для всех ролей.
 
@@ -202,12 +219,15 @@ out_of_scope:
    - `every chain except research has a planner before the worker`;
    - `implement and bugfix forbid worker to shipper, oneshot allows it`;
    - `rework edges and max_rework match the spec` (implement: `reviewer→worker`, `worker→planner`, `watcher→worker`; `max_rework === 3` во всех цепочках);
-   - `every chain role has a verdict, an artifact and a body, and done is reachable from the initial state`.
-2. `~/.codex/shared/bin/heavy npm test -- test/shipped-profiles.test.ts`: красные. Коммит `test: add failing shipped profile tests`.
+   - `every chain role has a verdict, an artifact and a body, and done is reachable from the initial state`;
+   - `worker to planner is conditional on plan_invalid in oneshot, implement and bugfix` (`conditions['worker>planner'] === 'plan_invalid'`).
+2. Загрузчик (L2): фикстуры `test/fixtures/profiles/when-ok`, `when-unknown-status`, `when-duplicate`; в `test/profiles.test.ts`: `parses a transition with a when condition into conditions` (цели остаются в `transitions`), `rejects a when status the role cannot report`, `rejects a duplicate transition target`.
+3. `~/.codex/shared/bin/heavy npm test -- test/shipped-profiles.test.ts test/profiles.test.ts`: красные. Коммит `test: add failing shipped profile and transition condition tests`.
 
 ### Шаг 3 — GREEN, роли и цепочки
 
-1. `roles/planner.md`, `worker.md`, `reviewer.md`, `shipper.md`, `watcher.md` по D9; `roles/manager.md` обобщён; `profiles/Profiles.md`: цепочки по D9 и раздел про переходы (D1, D2: обратное ребро, счётчик на петлю, `blocked` из любого состояния), описания oneshot/implement/bugfix.
+0. Загрузчик: `engine/profiles/schema.ts` (элемент `transitions` — строка или `{ to, when: { status } }`, `ChainDef.conditions`), `engine/profiles/load.ts` (валидация D1: статус из `verdict.status` роли `from`, дубль цели, `when` только у нетерминального `from`).
+1. `roles/planner.md`, `worker.md`, `reviewer.md`, `shipper.md`, `watcher.md` по D9; `roles/manager.md` обобщён; `profiles/Profiles.md`: цепочки по D9 и раздел про переходы (D1, D2: обратное ребро, счётчик на петлю, `blocked` из любого состояния, формат `when`), описания oneshot/implement/bugfix.
 2. `~/.codex/shared/bin/heavy npm test -- test/shipped-profiles.test.ts test/profiles.test.ts` зелёные. `grep -c 'temporary until ORCH-13' roles/planner.md roles/worker.md roles/reviewer.md roles/shipper.md roles/watcher.md` даёт по 1. Коммит `feat: add the planner, worker, reviewer and stub roles and the full chains`.
 
 ### Шаг 4 — снимок профилей и выдача tools (истории 39–40, перенос ревью п. 2)
@@ -222,18 +242,18 @@ out_of_scope:
 
 ### Шаг 5 — RED/GREEN, переходы и доработки
 
-1. RED: `test/chains.test.ts` (T1–T8) на каркасе шага 1. Для T4 карточку проверять через `attention` (+1) и `list` (карточка с `OR-1`); `board` — если хост отдаёт карточку задачи трекера. В `test/engine.test.ts › 'tool exposure follows the thread role'` строка manager получает `orch_transition`. Коммит `test: add failing transition guard tests`.
+1. RED: `test/chains.test.ts` (T1–T10) на каркасе шага 1. Для T4 карточку проверять через `attention` (+1) и `list` (карточка с `OR-1`); `board` — если хост отдаёт карточку задачи трекера. В `test/engine.test.ts › 'tool exposure follows the thread role'` строка manager получает `orch_transition`. Коммит `test: add failing transition guard tests`.
 2. GREEN:
-   - `engine/transitions.ts`: `isBackEdge(chain, from, to)`, `loopKey(from, to)`, `decide(chain, from, to)` → `{ ok: true, rework: boolean, loop?: string } | { ok: false, allowed: string[] }`; чистые функции без своих тестов.
+   - `engine/transitions.ts`: `isBackEdge(chain, from, to)`, `loopKey(from, to)`, `decide(chain, from, to, lastStatus)` → `{ ok: true, rework: boolean, loop?: string } | { ok: false, reason: 'not_allowed' | 'condition_not_met', allowed: string[], required?: string }` (учитывает `chain.conditions`); чистые функции без своих тестов.
    - миграция `orch_reworks`, стор: `bumpRework`, `moveRun`, `blockRun`, `finishRun`, `latestStep`, `latestEvent`; `setRunState` удалить.
    - `engine/block.ts` (`blockRun`, D6), `needsYou` в `EngineContext`, `registerEngine(bb, { tracker, needsYou })`, обёртка в `server.ts`.
-   - `engine/tools.ts`: `orch_transition` (D3); охрана в `orch_spawn_role` и `orch_finish`; сообщение `Allowed next` с пометкой `(rework)`; `orch_finish(blocked)` через `blockRun`.
+   - `engine/tools.ts`: `orch_transition` (D3); охрана в `orch_spawn_role` и `orch_finish`; сообщение `Allowed next` с пометкой `(rework)`; `orch_finish(blocked)` через `blockRun`; фильтр `Allowed next` по условиям.
 3. Зелёные `test/chains.test.ts` и весь набор. Коммит `feat: guard transitions, count reworks and block a run at the limit`.
 
 ### Шаг 6 — RED/GREEN, роль без report
 
-1. RED: `test/failures.test.ts` (F1–F5). Коммит `test: add failing no-report tests`.
-2. GREEN: `engine/events.ts` (`registerEvents(context)` из `engine/index.ts`), `engine/notify.ts` (`notifyManager`, общий с `orch_report`), `failStep`, `stepByThread`; поздний report с `failed` шагом отклоняется с понятным текстом. Коммит `feat: fail a step when its thread ends without a report`.
+1. RED: `test/failures.test.ts` (F1–F5) и `test/reconcile.test.ts` (X1–X6: сид run со шагом через обычные tools, `harness.lifecycle.reload(plugin)` на той же БД, стаб `threads.get`, `harness.runService('orch-reconcile').done`). Коммит `test: add failing no-report and reconcile tests`.
+2. GREEN: `engine/settle.ts`, `engine/reconcile.ts` и сервис в `engine/index.ts` (D5a), `engine/events.ts` (`registerEvents(context)` из `engine/index.ts`), `engine/notify.ts` (`notifyManager`, общий с `orch_report`), `failStep`, `stepByThread`; поздний report с `failed` шагом отклоняется с понятным текстом. Коммит `feat: fail a step when its thread ends without a report, also after a restart`.
 
 ### Шаг 7 — RED/GREEN, дубль и чужой report
 
@@ -252,8 +272,8 @@ out_of_scope:
 
 ### Шаг 10 — Manager и вход
 
-1. `roles/manager.md` и `engine/start.ts`: список tools с `orch_transition`; цепочка по вопросу 2. Тест в `test/engine.test.ts › 'start launches a Manager…'` дополняется проверкой, что промпт упоминает `orch_transition`.
-2. Если вопрос 2 решён флагом `--chain`: `bb orchestrator start <KEY> [--chain <id>]` (по умолчанию `research`), цепочка из профилей проверяется до spawn; тесты: неизвестная цепочка отказ, цепочка попадает в промпт. Если решён иначе — по ответу.
+1. `roles/manager.md` и `engine/start.ts`: список tools с `orch_transition`; цепочка из промпта. Тест в `test/engine.test.ts › 'start launches a Manager…'` дополняется проверкой, что промпт упоминает `orch_transition`.
+2. Флаг `--chain` (решение пользователя): `bb orchestrator start <KEY> [--chain <id>]` (по умолчанию `research`), цепочка из профилей проверяется до spawn; тесты: неизвестная цепочка отказ, цепочка попадает в промпт.
 3. Коммит `feat: let the Manager drive the full chains`.
 
 ### Шаг 11 — проверка целиком
@@ -274,3 +294,7 @@ out_of_scope:
 - Миграции дописываются в конец `ENGINE_MIGRATIONS` (индексы 7 и 8 — после уже существующих 6), `test/store.test.ts` берёт срез `slice(0, 4)` и остаётся валидным.
 - `profile_version` остаётся git SHA (спека); снимок — отдельная колонка; `orchGetRun` не меняется.
 - Строка manager в тесте выдачи tools получает четвёртый tool `orch_transition` в шаге 5 (вместе с регистрацией), поэтому шаг 4 не опирается на несуществующий tool.
+- Условие `when` проверяется после «шаг отчитался» (D3 п. 3–4), поэтому `worker → planner` недоступен без вердикта `plan_invalid` и при failed-шаге; никакой другой переход от `when` не зависит.
+- `settleStep` общий для живых событий и сверки (D5, D5a), счётчик петли `<role>><role>` один; двойная обработка исключена CAS в `failStep`.
+- Сверка запускается сервисом `orch-reconcile`, а не из фабрики: `bb.sdk` в фабрике может быть недоступен; тест вызывает его через `harness.runService`.
+- Все три ранее открытых вопроса решены пользователем (петля на ребро, `--chain`, расширения); открытых вопросов в плане не осталось.

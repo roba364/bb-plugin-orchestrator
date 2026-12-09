@@ -3,6 +3,8 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { loadProfiles, type LoadResult } from "./profiles/load";
 import type { RunStore } from "./store/runs";
 
+type Environment = Awaited<ReturnType<BbPluginApi["sdk"]["environments"]["get"]>>;
+
 export type Tracker = { call(method: string, input: unknown): Promise<unknown> };
 
 export type EngineContext = {
@@ -14,6 +16,7 @@ export type EngineContext = {
 
 export type TrackerTask = {
   id: string;
+  projectId: string;
   key: string;
   title: string;
   description: string | null;
@@ -29,4 +32,39 @@ export async function findTask(context: EngineContext, taskKey: string): Promise
     task: TrackerTask | null;
   };
   return result.task;
+}
+
+export async function linkedBbProject(context: EngineContext, task: TrackerTask): Promise<string | null> {
+  const result = (await context.tracker.call("listProjects", {})) as {
+    projects: { id: string; prefix: string; linkedBbProjectId: string | null }[];
+  };
+  return result.projects.find((project) => project.id === task.projectId)?.linkedBbProjectId ?? null;
+}
+
+export const UNLINKED_PROJECT =
+  "the tracker project of this task is not linked to a bb project; link it with `bb orchestrator task project update <PREFIX> --link-bb-project <bb project id>`";
+
+const READY_ATTEMPTS = 60;
+const READY_INTERVAL_MS = 500;
+
+export type ReadyEnvironment = Environment & { path: string; branchName: string };
+
+function isReady(environment: Environment): environment is ReadyEnvironment {
+  return environment.status === "ready" && !!environment.path && !!environment.branchName;
+}
+
+export async function awaitReadyEnvironment(
+  bb: BbPluginApi,
+  environment: Environment,
+): Promise<ReadyEnvironment> {
+  let current = environment;
+  for (let attempt = 0; ; attempt += 1) {
+    if (isReady(current)) return current;
+    if (current.status === "error" || current.status === "destroyed") {
+      throw new Error(`environment ${current.id} is ${current.status}${current.statusMessage ? `: ${current.statusMessage}` : ""}`);
+    }
+    if (attempt >= READY_ATTEMPTS) throw new Error(`environment ${current.id} is not ready (status ${current.status})`);
+    await new Promise((resolve) => setTimeout(resolve, READY_INTERVAL_MS));
+    current = await bb.sdk.environments.get({ environmentId: environment.id });
+  }
 }

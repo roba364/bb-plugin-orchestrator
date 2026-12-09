@@ -20,6 +20,8 @@ export type RunRow = {
   status: RunStatus;
   manager_thread_id: string;
   worktree_env_id: string;
+  worktree_path: string | null;
+  worktree_branch: string | null;
   project_id: string;
   profile_version: string;
   pr_url: string | null;
@@ -57,6 +59,8 @@ export type NewRun = {
   state: string;
   managerThreadId: string;
   worktreeEnvId: string;
+  worktreePath: string;
+  worktreeBranch: string;
   projectId: string;
   profileVersion: string;
 };
@@ -78,8 +82,8 @@ export function createRunStore(db: EngineDb) {
     const id = randomUUID();
     db.prepare(
       `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
-         worktree_env_id, project_id, profile_version, created_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
+         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, created_at)
+       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       input.taskKey,
@@ -87,6 +91,8 @@ export function createRunStore(db: EngineDb) {
       input.state,
       input.managerThreadId,
       input.worktreeEnvId,
+      input.worktreePath,
+      input.worktreeBranch,
       input.projectId,
       input.profileVersion,
       Date.now(),

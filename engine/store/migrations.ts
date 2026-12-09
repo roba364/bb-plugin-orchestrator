@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 export type EngineDb = ReturnType<BbPluginApi["storage"]["database"]>;
 
-const STATEMENTS: string[] = [
+export const ENGINE_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS orch_managers (
      thread_id TEXT PRIMARY KEY,
      project_id TEXT NOT NULL,
@@ -45,6 +45,8 @@ const STATEMENTS: string[] = [
      kind TEXT NOT NULL,
      payload_json TEXT NOT NULL
    )`,
+  "ALTER TABLE orch_runs ADD COLUMN worktree_path TEXT",
+  "ALTER TABLE orch_runs ADD COLUMN worktree_branch TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {
@@ -56,7 +58,7 @@ export function migrateEngine(db: EngineDb): void {
   };
   const applied = row.version ?? 0;
   const apply = db.transaction(() => {
-    STATEMENTS.forEach((statement, index) => {
+    ENGINE_MIGRATIONS.forEach((statement, index) => {
       const version = index + 1;
       if (version <= applied) return;
       db.exec(statement);

@@ -263,6 +263,16 @@ test("reviewer and planner reports are not guarded", async () => {
   put("lib/new.ts");
   const reviewer = await spawnRole(harness, runId, "reviewer");
   expect((await reportRole(harness, reviewer, "reviewer", { status: "ok", summary: "fine" })).isError).toBe(false);
+  expect((await transition(harness, runId, "shipper")).isError).toBe(false);
+  put("lib/shipped.ts");
+  const shipper = await spawnRole(harness, runId, "shipper");
+  expect((await reportRole(harness, shipper, "shipper")).isError).toBe(false);
+  expect((await transition(harness, runId, "watcher")).isError).toBe(false);
+  put("lib/watched.ts");
+  const watcher = await spawnRole(harness, runId, "watcher");
+  expect(
+    (await reportRole(harness, watcher, "watcher", { status: "fix", summary: "x", findings: ["PRRT_1: y"] })).isError,
+  ).toBe(false);
   expect(await eventsOf(harness, runId, "scope_rejected")).toHaveLength(0);
 });
 

@@ -32,6 +32,7 @@ import {
   spawnRole,
   startRun,
   task,
+  tool,
   transition,
   useEngineHarness,
   type Harness,
@@ -294,4 +295,27 @@ test("a PR closed without merge blocks the run", async () => {
   expect(sentTo(harness, "thr-1").at(-1)).toContain("closed without merge");
   expect(run.steps.at(-1)).toMatchObject({ role: "watcher", status: "reported", verdict: { status: "closed" } });
   expect(await eventsOf(harness, runId, "run_finished")).toMatchObject([{ status: "blocked", cause: "pr_closed" }]);
+});
+
+test("orch_finish done passes once the merge is recorded and the completion failed", async () => {
+  const harness = await activate();
+  const { runId } = await watching(harness);
+  gh.pr({ state: "MERGED", mergedAt: "2026-12-09T12:00:00Z" });
+  flags.failUpdate = true;
+  try {
+    await pass(harness);
+    const failed = await tool(harness, "orch_finish", { runId, status: "done" });
+    expect(failed.isError).toBe(true);
+    expect(failed.text).toContain("could not update the task");
+    expect((await getRun(harness, runId)).status).toBe("active");
+    flags.failUpdate = false;
+    const finished = await tool(harness, "orch_finish", { runId, status: "done" });
+    expect(finished.isError).toBe(false);
+  } finally {
+    flags.failUpdate = false;
+  }
+  const run = await getRun(harness, runId);
+  expect(run).toMatchObject({ status: "done" });
+  expect(run.steps.at(-1)).toMatchObject({ status: "reported", verdict: { status: "closed" } });
+  expect((await task(harness)).status).toBe("in_review");
 });

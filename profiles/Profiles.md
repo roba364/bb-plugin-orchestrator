@@ -17,7 +17,7 @@ chains:
       planner: [worker, blocked]
       worker: [shipper, { to: planner, when: { status: plan_invalid } }, blocked]
       shipper: [{ to: watcher, when: { status: ok } }, blocked]
-      watcher: [done, worker, blocked]
+      watcher: [done, { to: worker, when: { status: fix } }, blocked]
   implement:
     initial: scout
     states: [scout, planner, worker, reviewer, shipper, watcher, done, blocked]
@@ -29,7 +29,7 @@ chains:
       worker: [reviewer, { to: planner, when: { status: plan_invalid } }, blocked]
       reviewer: [shipper, worker, blocked]
       shipper: [{ to: watcher, when: { status: ok } }, blocked]
-      watcher: [done, worker, blocked]
+      watcher: [done, { to: worker, when: { status: fix } }, blocked]
   bugfix:
     initial: scout
     states: [scout, planner, worker, reviewer, shipper, watcher, done, blocked]
@@ -41,7 +41,7 @@ chains:
       worker: [reviewer, { to: planner, when: { status: plan_invalid } }, blocked]
       reviewer: [shipper, worker, blocked]
       shipper: [{ to: watcher, when: { status: ok } }, blocked]
-      watcher: [done, worker, blocked]
+      watcher: [done, { to: worker, when: { status: fix } }, blocked]
 ---
 
 # Profiles

@@ -4,7 +4,10 @@ import {
   activate,
   comments,
   driveTo,
+  gh,
   getRun,
+  pass,
+  PR_URL,
   profiles,
   reportRole,
   settle,
@@ -64,18 +67,15 @@ test("implement rejects worker to shipper with the allowed list and leaves the r
   ]);
 });
 
-test("implement runs end to end through the stubs to in_review", async () => {
-  const harness = await activate();
-  const { runId } = await startRun(harness, "implement");
+async function endToEnd(harness: Harness, chain: string, roles: string[]) {
+  const { runId } = await startRun(harness, chain);
   await driveTo(harness, runId, "watcher");
   const watcher = await spawnRole(harness, runId, "watcher");
-  expect((await reportRole(harness, watcher, "watcher")).isError).toBe(false);
-  expect((await tool(harness, "orch_finish", { runId, status: "done" })).isError).toBe(false);
+  gh.pr({ state: "MERGED", mergedAt: "2026-12-09T12:00:00Z" });
+  await pass(harness);
   const loaded = profiles();
   const spawns = harness.inspection.sdk.callsTo("threads.spawn").slice(1).map((call) => call[0] as any);
-  expect(spawns.map((spawn) => spawn.pluginMetadata.role)).toEqual([
-    "scout", "planner", "worker", "reviewer", "shipper", "watcher",
-  ]);
+  expect(spawns.map((spawn) => spawn.pluginMetadata.role)).toEqual(roles);
   for (const spawn of spawns) {
     const role = loaded.roles.get(spawn.pluginMetadata.role)!;
     expect(spawn).toMatchObject({
@@ -85,9 +85,22 @@ test("implement runs end to end through the stubs to in_review", async () => {
       environment: { type: "reuse", environmentId: "env-1" },
     });
   }
-  expect((await comments(harness)).filter((body) => body.includes("attempt 1"))).toHaveLength(6);
+  expect((await comments(harness)).filter((body) => body.includes("attempt 1"))).toHaveLength(roles.length - 1);
   expect((await task(harness)).status).toBe("in_review");
-  expect(await getRun(harness, runId)).toMatchObject({ status: "done", state: "done" });
+  const run = await getRun(harness, runId);
+  expect(run).toMatchObject({ status: "done", state: "done", prUrl: PR_URL, mergedAt: Date.parse("2026-12-09T12:00:00Z") });
+  expect(run.steps.map((step: { role: string }) => step.role)).toEqual(roles);
+  expect(run.steps.at(-1)).toMatchObject({ threadId: watcher, status: "reported", verdict: { status: "closed" } });
+}
+
+test("implement runs end to end through the PR service to in_review", async () => {
+  const harness = await activate();
+  await endToEnd(harness, "implement", ["scout", "planner", "worker", "reviewer", "shipper", "watcher"]);
+});
+
+test("oneshot runs end to end through the PR service to in_review", async () => {
+  const harness = await activate();
+  await endToEnd(harness, "oneshot", ["scout", "planner", "worker", "shipper", "watcher"]);
 });
 
 test("reviewer to worker counts as a rework and the next brief carries the reason", async () => {

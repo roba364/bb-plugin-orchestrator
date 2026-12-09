@@ -61,6 +61,7 @@ test("parses Profiles.md chains", () => {
     states: ["scout", "done", "blocked"],
     terminals: ["done", "blocked"],
     transitions: { scout: ["done", "blocked"] },
+    conditions: {},
     maxRework: 3,
   });
 });
@@ -112,4 +113,19 @@ test("shipped profiles load without errors", () => {
   const research = result.chains.get("research")!;
   expect(research.states).toEqual(["scout", "done", "blocked"]);
   expect(research.states).not.toContain("manager");
+});
+
+test("parses a transition with a when condition into conditions", () => {
+  const flow = loaded("when-ok").chains.get("flow")!;
+  expect(flow.transitions.worker).toEqual(["done", "scout", "blocked"]);
+  expect(flow.conditions).toEqual({ "worker>scout": "plan_invalid" });
+});
+
+test("rejects a when status the role cannot report", () => {
+  const errors = errorsOf("when-unknown-status");
+  expect(errors).toContain('chain "flow": transition worker>scout: status "bogus" is not a verdict status of role "worker"');
+});
+
+test("rejects a duplicate transition target", () => {
+  expect(errorsOf("when-duplicate")).toContain("duplicate transition");
 });

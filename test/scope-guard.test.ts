@@ -1,9 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 
 import {
   activate,
+  comments,
   driveToWorker,
   envDir,
   getRun,
@@ -64,4 +65,88 @@ test("only changes after the run started count", async () => {
   expect(result.text).toContain("lib/after.ts");
   expect(result.text).not.toContain("lib/before.ts");
   expect(await kinds(harness, runId)).toContain("scope_rejected");
+});
+
+function sends(harness: Harness): number {
+  return harness.inspection.sdk.callsTo("threads.send").length;
+}
+
+async function eventsOf(harness: Harness, runId: string, kind: string) {
+  return ((await getRun(harness, runId)).events as { kind: string; payload: any }[])
+    .filter((event) => event.kind === kind)
+    .map((event) => event.payload);
+}
+
+test("a file outside the scope sends the worker back with the file list", async () => {
+  const harness = await activate();
+  const { runId, thread } = await workerAt(harness);
+  put("lib/new.ts");
+  put("lib/other.ts", "export const c = 4;\n");
+  git("add", "lib/other.ts");
+  git("commit", "-q", "-m", "edit other");
+  put("docs/notes.md", "# Changed\n");
+  const commentsBefore = (await comments(harness)).length;
+  const sendsBefore = sends(harness);
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  for (const path of ["lib/new.ts", "lib/other.ts", "docs/notes.md"]) expect(result.text).toContain(path);
+  expect(result.text).toContain("rework 1 of 3");
+  const run = await getRun(harness, runId);
+  expect(run.steps.at(-1).status).toBe("running");
+  expect(await eventsOf(harness, runId, "step_reported")).toHaveLength(2);
+  expect((await comments(harness)).length).toBe(commentsBefore);
+  expect(sends(harness)).toBe(sendsBefore);
+  const [rejected] = await eventsOf(harness, runId, "scope_rejected");
+  expect(rejected).toMatchObject({ kind: "violation", count: 1, max: 3 });
+  expect([...rejected.files].sort()).toEqual(["docs/notes.md", "lib/new.ts", "lib/other.ts"]);
+  git("checkout", "HEAD~1", "--", "lib/other.ts");
+  git("checkout", "--", "docs/notes.md");
+  rmSync(join(envDir, "lib/new.ts"));
+  const fixed = await reportRole(harness, thread, "worker", OK);
+  expect(fixed.isError).toBe(false);
+  expect((await getRun(harness, runId)).steps.at(-1).status).toBe("reported");
+});
+
+test("a rename from inside the scope to outside is a violation", async () => {
+  for (const mode of ["committed", "staged", "plain"] as const) {
+    const harness = await activate();
+    const { thread } = await workerAt(harness);
+    mkdirSync(join(envDir, "lib"), { recursive: true });
+    if (mode === "plain") renameSync(join(envDir, "src/util.ts"), join(envDir, "lib/util.ts"));
+    else git("mv", "src/util.ts", "lib/util.ts");
+    if (mode === "committed") git("commit", "-q", "-m", "move");
+    const result = await reportRole(harness, thread, "worker", OK);
+    expect(result.isError, mode).toBe(true);
+    expect(result.text, mode).toContain("lib/util.ts");
+    await harness.lifecycle.dispose();
+    rmSync(envDir, { recursive: true, force: true });
+  }
+});
+
+test("a rename from outside to inside lists the old path", async () => {
+  const harness = await activate();
+  const { thread } = await workerAt(harness);
+  git("mv", "docs/notes.md", "src/notes.md");
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("docs/notes.md");
+});
+
+test("deleting a file outside the scope is a violation", async () => {
+  const harness = await activate();
+  const { thread } = await workerAt(harness);
+  git("rm", "-q", "lib/other.ts");
+  git("commit", "-q", "-m", "drop other");
+  rmSync(join(envDir, "docs/notes.md"));
+  const result = await reportRole(harness, thread, "worker", OK);
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain("lib/other.ts");
+  expect(result.text).toContain("docs/notes.md");
+});
+
+test("deleting a file inside the scope passes", async () => {
+  const harness = await activate();
+  const { thread } = await workerAt(harness);
+  rmSync(join(envDir, "src/util.ts"));
+  expect((await reportRole(harness, thread, "worker", OK)).isError).toBe(false);
 });

@@ -35,7 +35,7 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function splitFrontmatter(
+export function splitFrontmatter(
   text: string,
 ): { data: unknown; body: string } | { error: string } {
   const match = FRONTMATTER.exec(text);

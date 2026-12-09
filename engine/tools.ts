@@ -14,7 +14,7 @@ import {
   type EngineContext,
 } from "./context";
 import { notifyManager } from "./notify";
-import { checkScope, headOf, sha256 } from "./scope";
+import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
@@ -63,7 +63,17 @@ export function registerTools(context: EngineContext): void {
     const max = chain?.maxRework ?? 0;
     const count = store.bumpRework(run.id, `${role}:scope`);
     store.recordEvent(run.id, "scope_rejected", { stepId: step.id, ...detail, count, max });
-    return fail(text(count, max));
+    if (count <= max) return fail(text(count, max));
+    if (!store.failStep(step.id)) {
+      return fail(store.stepByThread(step.thread_id)?.status === "failed" ? "step failed" : "step already reported");
+    }
+    const loop = `${role}:scope`;
+    const why = `loop ${loop} passed ${max} refused reports`;
+    store.recordEvent(run.id, "rework_limit", { loop, count, max });
+    if (await blockRun(context, run, why, "rework_limit")) {
+      await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${why}`);
+    }
+    return fail(`run blocked: ${why}; the user was notified`);
   }
 
   function guarded(
@@ -362,6 +372,14 @@ export function registerTools(context: EngineContext): void {
             result.kind === "plan"
               ? `plan.md cannot be used as the scope contract (rework ${count} of ${max}): ${result.message}. Report plan_invalid so the planner fixes the plan.`
               : `scope check failed (rework ${count} of ${max}): ${result.message}`,
+          );
+        }
+      }
+      if (role.id === "planner" && checked.status === "ok") {
+        const read = readScope(artifactText);
+        if (!read.ok) {
+          return refuse(run, step, role.id, chain, { kind: "plan", message: read.message }, (count, max) =>
+            `plan.md has no valid scope (rework ${count} of ${max}): ${read.message}. Fix the frontmatter and call orch_report again.`,
           );
         }
       }

@@ -7,6 +7,7 @@ import {
   getRun,
   profiles,
   reportRole,
+  settle,
   spawnRole,
   startRun,
   task,
@@ -252,4 +253,48 @@ test("finish blocked goes through blockRun and raises a Needs you card", async (
     { status: "blocked", cause: "manager" },
   ]);
   expect(await cards(harness)).toContain("needs a decision");
+});
+
+function lastBrief(harness: Harness): string {
+  return (harness.inspection.sdk.callsTo("threads.spawn").at(-1)?.[0] as { prompt: string }).prompt;
+}
+
+test("the planner brief lists the scout step with its artifact and summary", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "implement");
+  const scout = await spawnRole(harness, runId, "scout");
+  await reportRole(harness, scout, "scout", { status: "ok", summary: "The loop is in export.ts" });
+  expect((await transition(harness, runId, "planner")).isError).toBe(false);
+  await spawnRole(harness, runId, "planner");
+  const brief = lastBrief(harness);
+  expect(brief).toContain("## Earlier steps");
+  expect(brief).toContain("scout · attempt 1 · reported · docs/orch/OR-1/research.md");
+  expect(brief).toContain("The loop is in export.ts");
+  expect(brief).not.toContain("## Rollback");
+});
+
+test("a worker sent back gets the reason, the review artifact and the plan", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "implement");
+  await driveTo(harness, runId, "reviewer");
+  expect((await reviewRound(harness, runId, "handle the empty board")).isError).toBe(false);
+  await spawnRole(harness, runId, "worker");
+  const brief = lastBrief(harness);
+  expect(brief).toContain("## Rollback");
+  expect(brief).toContain("reviewer sent the run back: handle the empty board");
+  expect(brief).toContain("docs/orch/OR-1/review.md");
+  expect(brief).toContain("docs/orch/OR-1/plan.md");
+});
+
+test("a repeated spawn after a failed step mentions it and keeps the rollback", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "implement");
+  await driveTo(harness, runId, "reviewer");
+  await reviewRound(harness, runId, "handle the empty board");
+  const worker = await spawnRole(harness, runId, "worker");
+  await settle(harness, worker, "idle");
+  await spawnRole(harness, runId, "worker");
+  const brief = lastBrief(harness);
+  expect(brief).toContain("worker · attempt 1 · failed · ended without a report");
+  expect(brief).toContain("reviewer sent the run back: handle the empty board");
 });

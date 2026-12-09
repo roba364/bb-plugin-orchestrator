@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { loadProfiles } from "../engine/profiles/load";
 import plugin from "../server";
@@ -41,6 +41,7 @@ async function activate(): Promise<Harness> {
   harness.sdk.stub("threads.send", () => ({}));
   harness.sdk.stub("environments.experimental_create", () => environment);
   harness.sdk.stub("environments.get", () => environment);
+  harness.sdk.stub("environments.delete", () => ({ ok: true }));
   harness.sdk.stub("files.read", ({ path }: { path: string }) => {
     const content = readFileSync(path, "utf8");
     return { content, contentEncoding: "utf8", path, sha256: "x", sizeBytes: content.length };
@@ -53,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await host?.harness.lifecycle.dispose();
   host = undefined;
   if (envDir) rmSync(envDir, { recursive: true, force: true });
@@ -214,10 +216,52 @@ test("start_run fails and leaves no run when the worktree errors", async () => {
   await launch(harness);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
   expect(failed.isError).toBe(true);
+  expect(harness.inspection.sdk.callsTo("environments.delete")).toMatchObject([[{ environmentId: "env-1" }]]);
   const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
   harness.sdk.stub("environments.experimental_create", () => environment);
   harness.sdk.stub("environments.get", () => environment);
   expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(false);
+});
+
+test("start_run reports a worktree cleanup failure instead of swallowing it", async () => {
+  const harness = await activate();
+  const broken = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "error" };
+  harness.sdk.stub("environments.experimental_create", () => broken);
+  harness.sdk.stub("environments.get", () => broken);
+  harness.sdk.stub("environments.delete", () => {
+    throw new Error("delete refused");
+  });
+  await launch(harness);
+  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  expect(failed.isError).toBe(true);
+  expect(failed.text).toContain("delete refused");
+  expect(failed.text).toContain("env-1");
+});
+
+test("start_run fails and cleans up when the worktree is destroyed", async () => {
+  const harness = await activate();
+  const gone = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "destroyed" };
+  harness.sdk.stub("environments.experimental_create", () => gone);
+  harness.sdk.stub("environments.get", () => gone);
+  await launch(harness);
+  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  expect(failed.isError).toBe(true);
+  expect(harness.inspection.sdk.callsTo("environments.delete")).toHaveLength(1);
+});
+
+test("start_run gives up and cleans up when the worktree never becomes ready", async () => {
+  const harness = await activate();
+  const pending = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "provisioning" };
+  harness.sdk.stub("environments.experimental_create", () => pending);
+  harness.sdk.stub("environments.get", () => pending);
+  await launch(harness);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const outcome = tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  await vi.advanceTimersByTimeAsync(60_000);
+  const failed = await outcome;
+  expect(failed.isError).toBe(true);
+  expect(failed.text).toContain("not ready");
+  expect(harness.inspection.sdk.callsTo("environments.delete")).toHaveLength(1);
 });
 
 test("spawn_role refuses an environment that is not ready", async () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
+import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
   findTask,
@@ -33,6 +34,8 @@ function succeed(value: unknown): PluginAgentToolResult {
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+const PR_URL_PATTERN = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
 
 function artifactFor(taskKey: string, artifact: string): string {
   return `docs/orch/${taskKey}/${artifact}`;
@@ -113,6 +116,11 @@ export function registerTools(context: EngineContext): void {
       };
     }
     return { rework: decision.rework, loop: decision.loop };
+  }
+
+  async function blockedByWatcher(run: RunRow, summary: string): Promise<string | null> {
+    if (!(await blockRun(context, run, summary, "watcher_stuck"))) return null;
+    return notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${summary}`);
   }
 
   function rollbackOf(run: RunRow, roles: Map<string, RoleDef>) {
@@ -281,6 +289,7 @@ export function registerTools(context: EngineContext): void {
                   : null,
               })),
               rollback: rollbackOf(run, profiles.roles),
+              prUrl: run.pr_url,
             }),
             parentNotifications: "off",
             pluginMetadata: { role: role.id, runId: run.id },
@@ -317,6 +326,29 @@ export function registerTools(context: EngineContext): void {
         const problems = describeIssues(parsed.error);
         store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
         return fail(`verdict does not match the role schema: ${problems}`);
+      }
+      const shipped = parsed.data as { status: string; pr_url?: string };
+      if (role.id === "shipper" && shipped.status === "ok" && !PR_URL_PATTERN.test(shipped.pr_url ?? "")) {
+        const problems = "pr_url must be https://github.com/<owner>/<repo>/pull/<number>";
+        store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
+        return fail(
+          `an ok report needs pr_url in the form https://github.com/<owner>/<repo>/pull/<number> (no query, no trailing slash); got ${JSON.stringify(shipped.pr_url ?? null)}. Fix it and call orch_report again`,
+        );
+      }
+      const reviewed = parsed.data as { status: string; findings?: string[] };
+      if (role.id === "watcher" && reviewed.status === "fix" && !(reviewed.findings && reviewed.findings.length > 0)) {
+        const problems = "a fix report needs a non-empty findings list";
+        store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
+        return fail(
+          `a fix report needs findings: one line per item, "<thread id or check name>: what to change"; add them and call orch_report again`,
+        );
+      }
+      if (role.id === "shipper" && shipped.status === "ok" && run.pr_url && shipped.pr_url !== run.pr_url) {
+        const problems = `pr_url differs from the stored pull request ${run.pr_url}`;
+        store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems });
+        return fail(
+          `this run already has the pull request ${run.pr_url}; update the same pull request and report its URL instead of ${shipped.pr_url}`,
+        );
       }
       const artifactPath = artifactFor(run.task_key, role.artifact);
       let environment;
@@ -391,6 +423,7 @@ export function registerTools(context: EngineContext): void {
         );
       }
       if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
+      if (role.id === "shipper" && shipped.status === "ok") store.setPrUrl(run.id, shipped.pr_url!);
       store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
       const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
       const problems: string[] = [];
@@ -399,14 +432,35 @@ export function registerTools(context: EngineContext): void {
         if (!task) throw new Error(`task ${run.task_key} not found`);
         await tracker.call("createComment", {
           taskId: task.id,
-          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}`,
+          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
+            shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
+          }`,
           notify: false,
         });
       } catch (error) {
         store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
         problems.push(`comment failed: ${reason(error)}`);
       }
-      const allowed = chain ? nextAfterReport(chain, run.state, checked.status) : "";
+      if (role.id === "watcher" && checked.status === "stuck") {
+        const blockedNote = await blockedByWatcher(run, checked.summary);
+        if (blockedNote) problems.push(blockedNote);
+        return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+      }
+      const allowed = chain
+        ? nextAfterReport(
+            role.longLived
+              ? {
+                  ...chain,
+                  transitions: {
+                    ...chain.transitions,
+                    [run.state]: (chain.transitions[run.state] ?? []).filter((to) => to !== "done"),
+                  },
+                }
+              : chain,
+            run.state,
+            checked.status,
+          )
+        : "";
       const notified = await notifyManager(
         context,
         run,
@@ -486,12 +540,13 @@ export function registerTools(context: EngineContext): void {
         return fail("this thread is not the Manager of that run");
       }
       if (run.status !== "active") return fail(`run is already ${run.status}`);
-      if (store.runningStep(run.id)) return fail("a step is still running");
       const release = context.reserve(`run:${run.id}`);
       if (!release) return fail("another operation on this run is in progress");
       try {
         const profiles = profilesOfRun(run);
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
+        const running = store.runningStep(run.id);
+        if (running && !profiles.roles.get(running.role)?.longLived) return fail("a step is still running");
         const chain = profiles.chains.get(run.chain);
         if (!chain) return fail(`chain "${run.chain}" is not defined`);
         const allowed = chain.transitions[run.state] ?? [];
@@ -507,21 +562,20 @@ export function registerTools(context: EngineContext): void {
           if (!(await blockRun(context, run, why, "manager"))) return fail("the run is no longer active");
           return succeed({ runId: run.id, status });
         }
-        const checked = guarded(run, chain, status, "orch_finish");
-        if ("error" in checked) return checked.error;
-        const task = await findTask(context, run.task_key);
-        if (!task) return fail(`task ${run.task_key} not found`);
-        try {
-          await tracker.call("updateTask", {
-            taskId: task.id,
-            status: "in_review",
-            authorName: "Orchestrator",
-          });
-        } catch (error) {
-          return fail(`could not update the task: ${reason(error)}`);
+        if (profiles.roles.get(run.state)?.longLived) {
+          if (run.merged_at === null) {
+            return reject(
+              run,
+              { to: status, reason: "merge_required", tool: "orch_finish" },
+              "the PR is not merged yet; the plugin finishes the run when it merges",
+            );
+          }
+        } else {
+          const checked = guarded(run, chain, status, "orch_finish");
+          if ("error" in checked) return checked.error;
         }
-        if (!store.finishRun(run.id, status)) return fail("the run is no longer active");
-        store.recordEvent(run.id, "run_finished", { status, reason: why ?? null, cause: "manager" });
+        const failure = await completeRun(context, run, "manager", why ?? null);
+        if (failure) return fail(failure);
         return succeed({ runId: run.id, status });
       } finally {
         release();

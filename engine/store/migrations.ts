@@ -56,6 +56,14 @@ export const ENGINE_MIGRATIONS: string[] = [
    )`,
   "ALTER TABLE orch_runs ADD COLUMN base_sha TEXT",
   "ALTER TABLE orch_runs ADD COLUMN plan_sha TEXT",
+  `CREATE TABLE IF NOT EXISTS orch_pr_feedback (
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     key TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     step_id TEXT NOT NULL,
+     delivered_at INTEGER NOT NULL,
+     PRIMARY KEY (run_id, key)
+   )`,
 ];
 
 export function migrateEngine(db: EngineDb): void {

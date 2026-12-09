@@ -14,7 +14,12 @@ export async function settleStep(
   error: string | null,
 ): Promise<void> {
   const { store } = context;
+  if (cause === "idle") {
+    const known = profilesOfRun(run);
+    if (known.ok && known.roles.get(step.role)?.longLived) return;
+  }
   if (!store.failStep(step.id)) return;
+  store.releaseFeedback(step.id);
   const loop = loopKey(step.role, step.role);
   const count = store.bumpRework(run.id, loop);
   store.recordEvent(run.id, "step_failed", { stepId: step.id, role: step.role, cause, error, loop, count });

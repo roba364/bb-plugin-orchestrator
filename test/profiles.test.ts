@@ -152,3 +152,15 @@ test("a snapshot loads to the same roles and chains and ignores later edits", ()
   expect(again.roles.get("worker")!.model).toBe("fixture-model");
   expect(loadProfilesFromSnapshot({ profiles: "x", roles: {} }, "v").ok).toBe(false);
 });
+
+test("long_lived defaults to false and is read from the frontmatter", () => {
+  expect(loaded("valid").roles.get("scout")!.longLived).toBe(false);
+  expect(loaded("valid").roles.get("manager")!.longLived).toBe(false);
+  expect(loaded("long-lived").roles.get("scout")!.longLived).toBe(true);
+});
+
+test("rejects a long_lived that is not a boolean", () => {
+  const errors = errorsOf("long-lived-bad");
+  expect(errors).toContain("roles/scout.md");
+  expect(errors).toContain("long_lived");
+});

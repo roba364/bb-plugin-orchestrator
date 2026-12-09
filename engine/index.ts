@@ -9,6 +9,7 @@ import { migrateEngine } from "./store/migrations";
 import { createRunStore } from "./store/runs";
 import { runStart, START_COMMAND } from "./start";
 import { registerTools } from "./tools";
+import { createPrWatcher } from "./watch";
 
 export function registerEngine(
   bb: BbPluginApi,
@@ -21,6 +22,7 @@ export function registerEngine(
   registerRpc(context);
   registerEvents(context);
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
+  bb.background.service("orch-pr-watch", { start: createPrWatcher(context).start });
   return {
     commands: [START_COMMAND],
     start: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> =>

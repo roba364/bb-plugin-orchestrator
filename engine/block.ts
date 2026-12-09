@@ -1,4 +1,5 @@
 import { findTask, type EngineContext } from "./context";
+import { closeResidentSteps } from "./finish";
 import type { RunRow } from "./store/runs";
 
 function reasonOf(error: unknown): string {
@@ -9,10 +10,11 @@ export async function blockRun(
   context: EngineContext,
   run: RunRow,
   reason: string,
-  cause: "rework_limit" | "no_report" | "manager",
+  cause: "rework_limit" | "no_report" | "manager" | "pr_closed" | "watcher_stuck",
 ): Promise<boolean> {
   const { store, tracker } = context;
   if (!store.blockRun(run.id)) return false;
+  closeResidentSteps(context, run, `run blocked: ${reason}`);
   store.recordEvent(run.id, "run_finished", { status: "blocked", reason, cause });
   try {
     const task = await findTask(context, run.task_key);

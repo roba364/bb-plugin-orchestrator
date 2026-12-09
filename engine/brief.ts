@@ -7,13 +7,14 @@ export type BriefInput = {
   artifactPath: string;
   earlier?: { role: string; attempt: number; status: string; artifactPath: string | null; summary: string | null }[];
   rollback?: { from: string; reason: string; artifactPath: string } | null;
+  prUrl?: string | null;
 };
 
 function fieldLine(name: string, field: { type: string; required: boolean }): string {
   return `- \`${name}\`: ${field.type}${field.required ? " (required)" : " (optional)"}`;
 }
 
-export function buildBrief({ role, task, worktree, artifactPath, earlier = [], rollback = null }: BriefInput): string {
+export function buildBrief({ role, task, worktree, artifactPath, earlier = [], rollback = null, prUrl = null }: BriefInput): string {
   const spec = role.verdictSpec;
   const finish = spec
     ? [
@@ -54,6 +55,7 @@ export function buildBrief({ role, task, worktree, artifactPath, earlier = [], r
           "",
         ]
       : []),
+    ...(prUrl ? ["## Pull request", prUrl, ""] : []),
     "## Artifact",
     artifactPath,
     "",

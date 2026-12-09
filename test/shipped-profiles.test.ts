@@ -69,7 +69,9 @@ test("worker to planner is conditional on plan_invalid in oneshot, implement and
   const { chains } = shipped();
   for (const id of CHAINS) {
     expect(chains.get(id)!.conditions["worker>planner"]).toBe("plan_invalid");
-    expect(Object.keys(chains.get(id)!.conditions)).toEqual(["worker>planner"]);
+    expect(chains.get(id)!.conditions["shipper>watcher"]).toBe("ok");
+    expect(chains.get(id)!.conditions["watcher>worker"]).toBe("fix");
+    expect(Object.keys(chains.get(id)!.conditions).sort()).toEqual(["shipper>watcher", "watcher>worker", "worker>planner"]);
   }
 });
 
@@ -77,4 +79,40 @@ test("only the worker writes", () => {
   const { roles } = shipped();
   const writers = [...roles.values()].filter((role) => role.writes).map((role) => role.id);
   expect(writers).toEqual(["worker"]);
+});
+
+test("shipper and watcher load with their verdict schemas", () => {
+  const { roles, chains } = shipped();
+  const shipper = roles.get("shipper")!;
+  const watcher = roles.get("watcher")!;
+  expect(shipper).toMatchObject({ writes: false, longLived: false, artifact: "ship.md" });
+  expect(shipper.verdictSpec).toEqual({
+    status: ["ok", "blocked"],
+    fields: { summary: { type: "string", required: true }, pr_url: { type: "string", required: false } },
+  });
+  expect(watcher).toMatchObject({ writes: false, longLived: true, artifact: "watch.md" });
+  expect(watcher.verdictSpec).toEqual({
+    status: ["fix", "stuck"],
+    fields: { summary: { type: "string", required: true }, findings: { type: "string[]", required: false } },
+  });
+  expect([...roles.values()].filter((role) => role.longLived).map((role) => role.id)).toEqual(["watcher"]);
+  for (const id of CHAINS) {
+    const chain = chains.get(id)!;
+    expect(chain.transitions.shipper).toEqual(["watcher", "blocked"]);
+    expect(chain.conditions["shipper>watcher"]).toBe("ok");
+    expect(chain.transitions.watcher).toEqual(["done", "worker", "blocked"]);
+    expect(chain.conditions["watcher>worker"]).toBe("fix");
+  }
+});
+
+test("the role texts carry the mandatory rules", () => {
+  const { roles } = shipped();
+  const watcher = roles.get("watcher")!.body;
+  for (const word of ["fix", "answer", "decline", "/marks-review", "git push", "gh pr merge", "resolveReviewThread", "stuck"]) {
+    expect(watcher).toContain(word);
+  }
+  const shipper = roles.get("shipper")!.body;
+  for (const word of ["pr-wiki-guard", "pr-body-style", "blocked", "pr_url", "AGENTS.md"]) {
+    expect(shipper).toContain(word);
+  }
 });

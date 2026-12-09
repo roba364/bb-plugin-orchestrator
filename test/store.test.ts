@@ -56,3 +56,53 @@ test("old orch_runs rows stay readable after the scope migration", () => {
   store.setPlanSha(created.id, "hash");
   expect(store.getRun(created.id)).toMatchObject({ plan_sha: "hash" });
 });
+
+test("old orch_runs rows stay readable after the PR migration", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 1).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES ('run-old', 'OR-1', 'research', 'scout', 'active', 'thr-1', 'env-1', 'proj_x', 'sha', 1)`,
+  ).run();
+  migrateEngine(db);
+  const store = createRunStore(db);
+  expect(store.getRun("run-old")).toMatchObject({ pr_url: null, merged_at: null });
+  store.setPrUrl("run-old", "https://github.com/a/b/pull/1");
+  store.setMergedAt("run-old", 42);
+  expect(store.getRun("run-old")).toMatchObject({ pr_url: "https://github.com/a/b/pull/1", merged_at: 42 });
+});
+
+test("orch_pr_feedback is created and keys are delivered once and released with their step", () => {
+  const db = new Database(":memory:");
+  migrateEngine(db);
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[];
+  expect(tables.map((table) => table.name)).toContain("orch_pr_feedback");
+  const store = createRunStore(db);
+  const run = store.createRun({
+    taskKey: "OR-1",
+    chain: "oneshot",
+    state: "watcher",
+    managerThreadId: "thr-1",
+    worktreeEnvId: "env-1",
+    worktreePath: "/tmp/x",
+    worktreeBranch: "b",
+    projectId: "proj_x",
+    profileVersion: "sha",
+    profileSnapshot: "{}",
+  });
+  expect(store.listWatchingRuns()).toEqual([]);
+  store.setPrUrl(run.id, "https://github.com/a/b/pull/1");
+  expect(store.listWatchingRuns().map((entry) => entry.id)).toEqual([run.id]);
+  store.markDelivered(run.id, [{ key: "thread:A", kind: "thread" }, { key: "check:x@h", kind: "check" }], "step-1");
+  store.markDelivered(run.id, [{ key: "thread:A", kind: "thread" }], "step-1");
+  expect([...store.deliveredKeys(run.id)].sort()).toEqual(["check:x@h", "thread:A"]);
+  store.releaseFeedback("step-2");
+  expect(store.deliveredKeys(run.id).size).toBe(2);
+  store.releaseFeedback("step-1");
+  expect(store.deliveredKeys(run.id).size).toBe(0);
+});

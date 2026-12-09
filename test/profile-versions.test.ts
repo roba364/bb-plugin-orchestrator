@@ -8,11 +8,13 @@ const state = vi.hoisted(() => ({ root: "" }));
 
 vi.mock("../engine/profiles/root", () => ({ pluginRoot: () => state.root }));
 
+import { loadProfilesFromSnapshot } from "../engine/profiles/load";
 import {
   activate,
   getRun,
   launch,
   LAUNCHER_PROJECT,
+  profiles,
   reportRole,
   spawnRole,
   startRun,
@@ -121,4 +123,15 @@ test("an in-flight run keeps working while profiles are broken", async () => {
   expect((await transition(harness, runId, "planner")).isError).toBe(false);
   expect((await tool(harness, "orch_finish", { runId, status: "blocked", reason: "stop" })).isError).toBe(false);
   expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
+});
+
+test("a profile snapshot without long_lived reads as not long lived", () => {
+  const loaded = profiles();
+  const roles = Object.fromEntries(
+    Object.entries(loaded.files.roles).map(([id, text]) => [id, text.replace(/^long_lived: .*\n/m, "")]),
+  );
+  expect(roles.watcher).not.toContain("long_lived");
+  const old = loadProfilesFromSnapshot({ profiles: loaded.files.profiles, roles }, loaded.version);
+  if (!old.ok) throw new Error(old.errors.join("\n"));
+  expect([...old.roles.values()].map((role) => role.longLived)).toEqual(new Array(old.roles.size).fill(false));
 });

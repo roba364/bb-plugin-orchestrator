@@ -164,17 +164,17 @@ function prepareCommand(context: EngineContext, argv: string[]): PluginCliResult
   }
 }
 
+function writeReports(root: string, selections: Selection[]): void {
+  mkdirSync(join(root, "eval/results"), { recursive: true });
+  for (const selection of selections) writeFileSync(join(root, `eval/results/${selection.role}.md`), `${renderTable([selection])}\n`);
+}
+
 function reportCommand(context: EngineContext, argv: string[], write: boolean): PluginCliResult {
   const only = flagValue(argv, "--role");
   const roles = only ? [only] : AB_ROLES;
   const { selections } = selectionsOf(context.root, roles);
   if (selections.length === 0) return refuse("no control results yet");
-  if (write) {
-    mkdirSync(join(context.root, "eval/results"), { recursive: true });
-    for (const selection of selections) {
-      writeFileSync(join(context.root, `eval/results/${selection.role}.md`), `${renderTable([selection])}\n`);
-    }
-  }
+  if (write) writeReports(context.root, selections);
   return { exitCode: 0, stdout: `${renderTable(selections)}\n` };
 }
 
@@ -196,6 +196,7 @@ function selectCommand(context: EngineContext, argv: string[]): PluginCliResult 
     else errors.push(planned.error);
   }
   if (errors.length > 0) return refuse(`${errors.join("\n")}\nnothing is applied`);
+  writeReports(context.root, selections);
   writePlans(plans);
   return { exitCode: 0, stdout: `${shown}\napplied: ${plans.map((plan) => plan.role).join(", ")}\n` };
 }

@@ -19,6 +19,10 @@ export type FakePr = {
   mergedAt: string | null;
   headRefOid: string;
   statusCheckRollup: Record<string, unknown>[];
+  isDraft?: boolean;
+  mergeable?: string;
+  mergeStateStatus?: string;
+  reviewDecision?: string | null;
 };
 
 const SCRIPT = `#!/usr/bin/env node
@@ -134,4 +138,32 @@ export const failedStatus = (context: string, state = "FAILURE") => ({
   context,
   state,
   targetUrl: `https://ci.example/${context}`,
+});
+
+export const passedCheck = (name: string, conclusion = "SUCCESS") => ({
+  __typename: "CheckRun",
+  name,
+  conclusion,
+  status: "COMPLETED",
+  detailsUrl: `https://ci.example/${name}`,
+});
+
+export const pendingCheck = (name: string, status = "IN_PROGRESS") => ({
+  __typename: "CheckRun",
+  name,
+  conclusion: "",
+  status,
+  detailsUrl: `https://ci.example/${name}`,
+});
+
+export const readyView = (partial: Partial<FakePr> = {}): FakePr => ({
+  state: "OPEN",
+  mergedAt: null,
+  headRefOid: HEAD,
+  statusCheckRollup: [passedCheck("ci")],
+  isDraft: false,
+  mergeable: "MERGEABLE",
+  mergeStateStatus: "CLEAN",
+  reviewDecision: "APPROVED",
+  ...partial,
 });

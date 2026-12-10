@@ -120,10 +120,10 @@ test("start_run waits for the worktree to be ready and stores its real path and 
 
 test("start_run fails and leaves no run when the worktree errors", async () => {
   const harness = await activate();
+  await launch(harness);
   const broken = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "error" };
   harness.sdk.stub("environments.experimental_create", () => broken);
   harness.sdk.stub("environments.get", () => broken);
-  await launch(harness);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toMatchObject([[{ environmentId: "env-1" }]]);
@@ -135,13 +135,13 @@ test("start_run fails and leaves no run when the worktree errors", async () => {
 
 test("start_run reports a worktree cleanup failure instead of swallowing it", async () => {
   const harness = await activate();
+  await launch(harness);
   const broken = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "error" };
   harness.sdk.stub("environments.experimental_create", () => broken);
   harness.sdk.stub("environments.get", () => broken);
   harness.sdk.stub("environments.delete", () => {
     throw new Error("delete refused");
   });
-  await launch(harness);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(failed.text).toContain("delete refused");
@@ -150,10 +150,10 @@ test("start_run reports a worktree cleanup failure instead of swallowing it", as
 
 test("start_run fails and cleans up when the worktree is destroyed", async () => {
   const harness = await activate();
+  await launch(harness);
   const gone = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "destroyed" };
   harness.sdk.stub("environments.experimental_create", () => gone);
   harness.sdk.stub("environments.get", () => gone);
-  await launch(harness);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toHaveLength(1);
@@ -161,10 +161,10 @@ test("start_run fails and cleans up when the worktree is destroyed", async () =>
 
 test("start_run gives up and cleans up when the worktree never becomes ready", async () => {
   const harness = await activate();
+  await launch(harness);
   const pending = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "provisioning" };
   harness.sdk.stub("environments.experimental_create", () => pending);
   harness.sdk.stub("environments.get", () => pending);
-  await launch(harness);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   const outcome = tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   await vi.advanceTimersByTimeAsync(60_000);
@@ -363,12 +363,12 @@ test("start names the chain and the orch_transition tool in the Manager prompt",
   expect(prompt).toContain("Chain: implement");
 });
 
-test("start defaults to the research chain and refuses an unknown chain", async () => {
+test("start without --chain leaves the chain to triage and refuses an unknown chain", async () => {
   const harness = await activate();
   await seedTask(harness);
   const context = { threadId: "launcher", projectId: LAUNCHER_PROJECT };
   expect((await harness.runCli(["start", "OR-1"], context)).exitCode).toBe(0);
-  expect((harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt).toContain("Chain: research");
+  expect((harness.inspection.sdk.callsTo("threads.spawn")[0]?.[0] as { prompt: string }).prompt).toContain("Chain: choose by triage");
   const refused = await harness.runCli(["start", "OR-1", "--chain", "nope"], context);
   expect(refused.exitCode).toBe(1);
   expect(refused.stderr).toContain("nope");

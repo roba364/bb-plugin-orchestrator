@@ -11,6 +11,8 @@ export type ManagerRow = {
   task_key: string;
   epic: number;
   fixed_chain: string | null;
+  checkout_env_id: string | null;
+  checkout_base_sha: string | null;
   created_at: number;
 };
 
@@ -77,11 +79,27 @@ export function createRunStore(db: EngineDb) {
     threadId: string,
     projectId: string,
     taskKey: string,
-    options: { epic: boolean; fixedChain: string | null } = { epic: false, fixedChain: null },
+    options: {
+      epic: boolean;
+      fixedChain: string | null;
+      checkoutEnvId?: string | null;
+      checkoutBaseSha?: string | null;
+    } = { epic: false, fixedChain: null },
   ): void {
     db.prepare(
-      "INSERT OR REPLACE INTO orch_managers (thread_id, project_id, task_key, epic, fixed_chain, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-    ).run(threadId, projectId, taskKey, options.epic ? 1 : 0, options.fixedChain, Date.now());
+      `INSERT OR REPLACE INTO orch_managers
+         (thread_id, project_id, task_key, epic, fixed_chain, checkout_env_id, checkout_base_sha, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      threadId,
+      projectId,
+      taskKey,
+      options.epic ? 1 : 0,
+      options.fixedChain,
+      options.checkoutEnvId ?? null,
+      options.checkoutBaseSha ?? null,
+      Date.now(),
+    );
   }
 
   function getManager(threadId: string): ManagerRow | undefined {

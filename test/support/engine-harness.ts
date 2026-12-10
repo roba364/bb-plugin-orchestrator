@@ -176,6 +176,16 @@ export async function seedTask(harness: Harness, link: string | null = LINKED_PR
   }
 }
 
+export async function seedProject(harness: Harness, prefix: string, link: string | null) {
+  const created = await harness.runCli([
+    "task", "project", "create", "--name", `Project ${prefix}`, "--prefix", prefix,
+    ...(link ? ["--link-bb-project", link] : []),
+  ]);
+  expect(created).toMatchObject({ exitCode: 0 });
+}
+
+export const LAUNCHER = { threadId: "launcher", projectId: LAUNCHER_PROJECT };
+
 export async function launch(harness: Harness, argv: string[] = ["start", "OR-1"]) {
   await seedTask(harness);
   const result = await harness.runCli(argv, { threadId: "launcher", projectId: LAUNCHER_PROJECT });

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { copyTree } from "../../engine/ab/fixtures";
-import { envDir, git } from "./engine-harness";
+import { envDir, git, managerDir, managerGit } from "./engine-harness";
 
 export function makeStandRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "orch-stand-"));
@@ -38,6 +38,10 @@ export function ortEnvironment(): void {
   copyTree(resolve("eval/ort/base"), envDir);
   git("add", "-A");
   git("commit", "-qm", "ort base");
+  managerGit("rm", "-rfq", ".");
+  copyTree(resolve("eval/ort/base"), managerDir);
+  managerGit("add", "-A");
+  managerGit("commit", "-qm", "ort base");
 }
 
 export function resetEnvironment(): void {

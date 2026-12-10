@@ -1,5 +1,5 @@
 import { attentionOf, clearAttention, raiseAttention, type AttentionKind } from "./attention";
-import { findTask, profilesOf, type EngineContext } from "./context";
+import { findManagerTask, profilesOf, type EngineContext } from "./context";
 import { deliverHandoff, failureHandoffText, reportHandoffText } from "./handoff";
 import { spawnManager } from "./manager-spawn";
 import type { RunRow, StepRow } from "./store/runs";
@@ -160,7 +160,7 @@ async function recoverManager(context: EngineContext, run: RunRow, parentThreadI
     }
     const attempt = store.bumpRecovery(run.id);
     store.recordEvent(run.id, "manager_recovery_started", { from: old, attempt });
-    const task = await findTask(context, manager.task_key).catch(() => null);
+    const task = await findManagerTask(context, manager).catch(() => null);
     let thread: { id: string };
     try {
       thread = await spawnManager(context, {
@@ -187,6 +187,7 @@ async function recoverManager(context: EngineContext, run: RunRow, parentThreadI
       return;
     }
     store.createManager(thread.id, manager.project_id, manager.task_key, {
+      taskId: manager.task_id,
       epic: manager.epic === 1,
       fixedChain: manager.fixed_chain,
       checkoutEnvId: manager.checkout_env_id,

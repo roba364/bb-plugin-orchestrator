@@ -118,6 +118,12 @@ export async function runStart(
   if (TASK_KEY.test(parsed.target)) {
     task = await findTask(context, parsed.target);
     if (!task) return refuse(`task ${parsed.target} not found in the orchestrator tracker`);
+    const active = context.store.activeRunForTask(task);
+    if (active) {
+      return refuse(
+        `task ${task.key} already has an active run ${active.id} (state ${active.state}, Manager ${active.manager_thread_id}); nothing was started`,
+      );
+    }
   } else {
     let made;
     try {
@@ -188,6 +194,7 @@ export async function runStart(
     return discard(`could not start the Manager: ${reason(error)}`);
   }
   store.createManager(thread.id, projectId, task.key, {
+    taskId: task.id,
     epic,
     fixedChain: parsed.chainId,
     checkoutEnvId: checkout.id,

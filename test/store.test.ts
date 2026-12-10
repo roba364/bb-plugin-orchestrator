@@ -43,6 +43,7 @@ test("old orch_runs rows stay readable after the scope migration", () => {
   expect(store.getRun("run-old")).toMatchObject({ base_sha: null, plan_sha: null });
   const created = store.createRun({
     taskKey: "OR-2",
+    taskId: "t-OR-2",
     chain: "research",
     state: "scout",
     managerThreadId: "thr-2",
@@ -87,6 +88,7 @@ test("orch_pr_feedback is created and keys are delivered once and released with 
   const store = createRunStore(db);
   const run = store.createRun({
     taskKey: "OR-1",
+    taskId: "t-OR-1",
     chain: "oneshot",
     state: "watcher",
     managerThreadId: "thr-1",
@@ -205,6 +207,7 @@ test("only one pending spawn per run", () => {
   const store = createRunStore(db);
   const run = store.createRun({
     taskKey: "OR-1",
+    taskId: "t-OR-1",
     chain: "research",
     state: "scout",
     managerThreadId: "thr-1",
@@ -314,6 +317,8 @@ test("runs and managers created before the task id column are backfilled", () =>
   expect(store.activeRunForTask({ id: moved.id, key: movedNow.key })?.id).toBe("run-moved");
   expect(store.activeRunForTask({ id: moved.id, key: moved.key })?.id).toBe("run-moved");
   expect(store.listEvents("run-gone")).toEqual([]);
+  expect(store.activeRunForTask({ id: "unrelated", key: "ZZ-9" })?.id).toBe("run-gone");
+  expect(store.activeRunForTask({ id: "unrelated", key: "ZZ-8" })).toBeUndefined();
 });
 
 test("two legacy active runs of one moved task keep the oldest and flag the other", () => {

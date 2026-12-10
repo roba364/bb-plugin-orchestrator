@@ -1,4 +1,4 @@
-import { findTask, profilesOfRun, type EngineContext } from "./context";
+import { findRunTask, profilesOfRun, type EngineContext } from "./context";
 import type { RunRow } from "./store/runs";
 
 function reasonOf(error: unknown): string {
@@ -13,9 +13,14 @@ export async function completeRun(
 ): Promise<string | null> {
   const { store, tracker } = context;
   try {
-    const task = await findTask(context, run.task_key);
-    if (!task) throw new Error(`task ${run.task_key} not found`);
-    await tracker.call("updateTask", { taskId: task.id, status: "in_review", authorName: "Orchestrator" });
+    const found = await findRunTask(context, run);
+    if (found.ok) {
+      await tracker.call("updateTask", { taskId: found.task.id, status: "in_review", authorName: "Orchestrator" });
+    } else if (cause === "merged") {
+      store.recordEvent(run.id, "task_missing", { message: found.message });
+    } else {
+      return found.message;
+    }
   } catch (error) {
     return `could not update the task: ${reasonOf(error)}`;
   }

@@ -1,4 +1,4 @@
-import { findTask, type EngineContext } from "./context";
+import { findRunTask, type EngineContext } from "./context";
 import { closeResidentSteps } from "./finish";
 import type { RunRow } from "./store/runs";
 
@@ -17,13 +17,16 @@ export async function blockRun(
   closeResidentSteps(context, run, `run blocked: ${reason}`);
   store.recordEvent(run.id, "run_finished", { status: "blocked", reason, cause });
   try {
-    const task = await findTask(context, run.task_key);
-    if (!task) throw new Error(`task ${run.task_key} not found`);
-    await tracker.call("createComment", {
-      taskId: task.id,
-      body: `**Run blocked**\n\n${reason}`,
-      notify: false,
-    });
+    const found = await findRunTask(context, run);
+    if (found.ok) {
+      await tracker.call("createComment", {
+        taskId: found.task.id,
+        body: `**Run blocked**\n\n${reason}`,
+        notify: false,
+      });
+    } else {
+      store.recordEvent(run.id, "task_missing", { message: found.message });
+    }
   } catch (error) {
     store.recordEvent(run.id, "comment_failed", { reason: reasonOf(error) });
   }

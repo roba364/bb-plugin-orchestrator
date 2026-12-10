@@ -1,7 +1,8 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-import { findTask, profilesOf, profilesOfRun, type EngineContext } from "./context";
+import { findRunTask, profilesOf, profilesOfRun, type EngineContext } from "./context";
+import type { RunRow } from "./store/runs";
 import { profilesView, profilesViewSchema } from "./profiles/view";
 import { clearAttention } from "./attention";
 import { sweepRun } from "./sweep";
@@ -140,13 +141,15 @@ export const engineRpcContract = defineRpcContract({
 export function registerRpc(context: EngineContext): void {
   const { bb, store } = context;
   const titles = new Map<string, { title: string; at: number }>();
-  const titleOf = async (taskKey: string): Promise<string | null> => {
-    const cached = titles.get(taskKey);
+  const identityOf = (run: RunRow): string => run.task_id ?? run.task_key;
+  const titleOf = async (run: RunRow): Promise<string | null> => {
+    const identity = identityOf(run);
+    const cached = titles.get(identity);
     if (cached && Date.now() - cached.at < TITLE_TTL_MS) return cached.title;
-    const title = await findTask(context, taskKey)
-      .then((task) => task?.title ?? null)
+    const title = await findRunTask(context, run)
+      .then((found) => (found.ok ? found.task.title : null))
       .catch(() => null);
-    if (title !== null) titles.set(taskKey, { title, at: Date.now() });
+    if (title !== null) titles.set(identity, { title, at: Date.now() });
     return title;
   };
   bb.rpc.register(engineRpcContract, {
@@ -160,15 +163,17 @@ export function registerRpc(context: EngineContext): void {
         events: store.listEvents(run.id),
         reworks: store.listReworks(run.id),
         profiles: profilesOfRun(run),
-        title: await titleOf(run.task_key),
+        title: await titleOf(run),
       });
     },
     async orchListRuns({ limit }) {
       const rows = store.listRuns(limit ?? LIST_LIMIT);
       const resolved = new Map<string, string | null>();
-      for (const key of new Set(rows.map((run) => run.task_key))) resolved.set(key, await titleOf(key));
+      for (const run of rows) {
+        if (!resolved.has(identityOf(run))) resolved.set(identityOf(run), await titleOf(run));
+      }
       const runs = rows.map((run) =>
-        buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), resolved.get(run.task_key) ?? null),
+        buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), resolved.get(identityOf(run)) ?? null),
       );
       return { runs };
     },

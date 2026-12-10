@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 
 import { loadProfiles, loadProfilesFromSnapshot, type LoadResult, type ProfileFiles } from "./profiles/load";
-import type { RunRow, RunStore } from "./store/runs";
+import type { ManagerRow, RunRow, RunStore } from "./store/runs";
 
 type Environment = Awaited<ReturnType<BbPluginApi["sdk"]["environments"]["get"]>>;
 
@@ -71,6 +71,27 @@ export async function findTask(context: EngineContext, taskKey: string): Promise
     task: TrackerTask | null;
   };
   return result.task;
+}
+
+export async function getTaskById(context: EngineContext, taskId: string): Promise<TrackerTask | null> {
+  const result = (await context.tracker.call("getTask", { taskId })) as { task: TrackerTask | null };
+  return result.task;
+}
+
+export type RunTask = { ok: true; task: TrackerTask } | { ok: false; message: string };
+
+export async function findRunTask(context: EngineContext, run: RunRow): Promise<RunTask> {
+  const task = run.task_id ? await getTaskById(context, run.task_id) : await findTask(context, run.task_key);
+  if (task) return { ok: true, task };
+  const identity = run.task_id ? `${run.task_key} (id ${run.task_id})` : run.task_key;
+  return {
+    ok: false,
+    message: `task ${identity} of run ${run.id} no longer exists in the tracker; finish the run with orch_finish blocked`,
+  };
+}
+
+export async function findManagerTask(context: EngineContext, manager: ManagerRow): Promise<TrackerTask | null> {
+  return manager.task_id ? getTaskById(context, manager.task_id) : findTask(context, manager.task_key);
 }
 
 export async function linkedBbProject(context: EngineContext, task: TrackerTask): Promise<string | null> {

@@ -22,12 +22,15 @@ import { attemptHandoff } from "./handoff";
 import { MANAGER_TOOLS } from "./manager-spawn";
 import { notifyManager } from "./notify";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
+import { runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
+import { checkGateFailed, checkShipReport } from "./ship-check";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
 
 const ROLE_TOOLS = ["orch_report"];
+const SHIPPER_TOOLS = ["orch_report", "orch_gate"];
 
 export function fail(text: string): PluginAgentToolResult {
   return { content: [{ type: "text", text }], isError: true };
@@ -162,7 +165,7 @@ export function registerTools(context: EngineContext): void {
       const profiles = run ? profilesOfRun(run) : null;
       const definition = profiles?.ok ? profiles.roles.get(role) : undefined;
       const reports = !!definition?.verdictSpec && !!definition.artifact;
-      return { tools: reports ? ROLE_TOOLS : [], skills: [] };
+      return { tools: reports ? (role === "shipper" ? SHIPPER_TOOLS : ROLE_TOOLS) : [], skills: [] };
     }
     return { tools: [], skills: ["orchestrator"] };
   });
@@ -504,6 +507,17 @@ export function registerTools(context: EngineContext): void {
           );
         }
       }
+      if (role.id === "shipper" && (checked.status === "ok" || checked.status === "gate_failed")) {
+        const result = !environment.path
+          ? ({ ok: false, message: "the worktree has no path" } as const)
+          : checked.status === "ok"
+            ? await checkShipReport(store, run, environment.path)
+            : await checkGateFailed(store, run, environment.path);
+        if (!result.ok) {
+          store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems: result.message });
+          return fail(`${checked.status} report refused: ${result.message}`);
+        }
+      }
       if (role.id === "planner" && checked.status === "ok") {
         const read = readScope(artifactText);
         if (!read.ok) {
@@ -562,6 +576,29 @@ export function registerTools(context: EngineContext): void {
       } finally {
         release();
       }
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "orch_gate",
+    description:
+      "Run the local check of the repository before any push and record the result for the current HEAD. Pass the command from the repository rules; call again without a command to poll a running gate. Shipper only.",
+    parameters: z.object({ command: z.string().optional() }),
+    async execute({ command }, ctx) {
+      const step = store.stepByThread(ctx.threadId);
+      if (!step || step.role !== "shipper") return fail("orch_gate is for the shipper of a run");
+      if (step.status !== "running") return fail("the step of this thread is not running");
+      const run = store.getRun(step.run_id);
+      if (!run) return fail("run not found");
+      let path: string | null;
+      try {
+        path = (await bb.sdk.environments.get({ environmentId: run.worktree_env_id })).path ?? null;
+      } catch (error) {
+        return fail(`cannot read the worktree: ${reason(error)}`);
+      }
+      if (!path) return fail("the worktree has no path");
+      const result = await runGate(context, run, path, command);
+      return result.ok ? succeed(result.gate) : fail(result.message);
     },
   });
 

@@ -2,6 +2,7 @@ import type { PluginCliResult } from "@get-bb/plugin-sdk";
 
 import type { EngineContext } from "../context";
 import { profilesOf } from "../context";
+import { spawnSettingsOf } from "../profiles/apply";
 
 export const MARK_COMMAND = {
   name: "mark",
@@ -112,9 +113,7 @@ export async function runRetro(
     projectId: ctx.projectId,
     ...(ctx.threadId ? { parentThreadId: ctx.threadId } : {}),
     title: "Retro · orchestrator",
-    providerId: role.providerId,
-    model: role.model,
-    reasoningLevel: role.reasoningLevel,
+    ...spawnSettingsOf(role),
     environment: { type: "project-default" },
     prompt,
     pluginMetadata: { role: "retro" },

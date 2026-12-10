@@ -1,5 +1,6 @@
 import type { EngineContext } from "./context";
 import type { RoleDef } from "./profiles/schema";
+import { spawnSettingsOf } from "./profiles/apply";
 import { clipTaskText } from "./task-text";
 
 export const MANAGER_TOOLS = [
@@ -51,9 +52,7 @@ export async function spawnManager(context: EngineContext, input: SpawnManagerIn
     projectId: input.projectId,
     ...(input.parentThreadId ? { parentThreadId: input.parentThreadId } : {}),
     title: `Manager · ${input.task.key}`,
-    providerId: input.role.providerId,
-    model: input.role.model,
-    reasoningLevel: input.role.reasoningLevel,
+    ...spawnSettingsOf(input.role),
     environment: { type: "reuse", environmentId: input.checkoutEnvId },
     prompt,
     pluginMetadata: { role: "manager", taskKey: input.task.key, ...(input.pluginMetadata ?? {}) },

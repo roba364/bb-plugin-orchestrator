@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import {
   activate,
@@ -10,7 +10,17 @@ import {
   useEngineHarness,
 } from "./support/engine-harness";
 
+import { trackerFaults } from "./support/tracker-faults";
+
+vi.mock("../tracker/register", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tracker/register")>();
+  const { wrapTracker } = await import("./support/tracker-faults");
+  return { ...original, registerTracker: async (bb: any) => wrapTracker(await original.registerTracker(bb)) };
+});
+
 useEngineHarness();
+
+afterEach(() => trackerFaults.failing.clear());
 
 test("start_run records the triage reason on the task and in the journal", async () => {
   const harness = await activate();
@@ -66,4 +76,20 @@ test("a fixed chain cannot be changed by the Manager", async () => {
   const same = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "implement", reason: "x" });
   expect(same.isError).toBe(false);
   expect(runCreates(harness)).toHaveLength(1);
+});
+
+test("a failed triage comment does not stop the run", async () => {
+  const harness = await activate();
+  await launch(harness);
+  trackerFaults.failing.add("createComment");
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "why" });
+  expect(started.isError).toBe(false);
+  const run = await getRun(harness, JSON.parse(started.text).runId);
+  expect(run.status).toBe("active");
+  expect(run.events.filter((event: any) => event.kind === "comment_failed")).toMatchObject([
+    { payload: { reason: expect.stringContaining("createComment") } },
+  ]);
+  expect(run.events.find((event: any) => event.kind === "run_started").payload.reason).toBe("why");
+  trackerFaults.failing.clear();
+  expect((await allComments(harness)).filter((body) => body.includes("triage"))).toHaveLength(0);
 });

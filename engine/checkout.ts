@@ -118,9 +118,9 @@ export async function enforceManagerCheckout(
   const detail = describeDirty(inspection.files, inspection.headChanged);
   const reason = `the Manager checkout was changed (${detail}); the Manager must not edit files or commit`;
   const fresh = manager.dirty_sig !== inspection.sig;
-  if (fresh) store.setDirtySig(threadId, inspection.sig);
   if (active) {
     if (fresh) {
+      store.setDirtySig(threadId, inspection.sig);
       store.recordEvent(active.id, "manager_checkout_dirty", {
         files: inspection.files,
         headChanged: inspection.headChanged,
@@ -138,6 +138,7 @@ export async function enforceManagerCheckout(
         threadId: manager.thread_id,
         projectId: manager.project_id,
       });
+      store.setDirtySig(threadId, inspection.sig);
     } catch {
       return refusal(`${reason}; raising the Needs you card failed`);
     }

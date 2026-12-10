@@ -274,3 +274,23 @@ test("the run worktree is never inspected as the Manager checkout", async () => 
   expect(spawned.isError).toBe(false);
   expect((await getRun(harness, runId)).status).toBe("active");
 });
+
+test("a failed Needs you card is raised again by the next call with the same changes", async () => {
+  const harness = await activate();
+  const { epic } = await seedEpic(harness, { children: 2 });
+  expect((await harness.runCli(["start", epic], LAUNCHER)).exitCode).toBe(0);
+  const cards = await attention(harness);
+  writeFileSync(join(managerDir, "scratch.ts"), "x\n");
+  const db = host!.bb.storage.database();
+  db.exec("ALTER TABLE items RENAME TO items_hidden");
+  const failed = await tool(harness, "orch_next_task", { epicKey: epic });
+  expect(failed.isError).toBe(true);
+  expect(failed.text).toContain("scratch.ts");
+  db.exec("ALTER TABLE items_hidden RENAME TO items");
+  expect(await attention(harness)).toBe(cards);
+  const again = await tool(harness, "orch_next_task", { epicKey: epic });
+  expect(again.isError).toBe(true);
+  expect(await attention(harness)).toBe(cards + 1);
+  expect((await tool(harness, "orch_next_task", { epicKey: epic })).isError).toBe(true);
+  expect(await attention(harness)).toBe(cards + 1);
+});

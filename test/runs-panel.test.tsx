@@ -4,6 +4,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
+import { host } from "./support/engine-harness";
 import { hostRpc, REPORT_A, REPORT_B, useSharedFeed, type Feed } from "./support/runs-feed";
 
 const shared = useSharedFeed();
@@ -117,6 +118,18 @@ test("the card shows reworks with their reason", async () => {
   expect(reworks.textContent).toContain("1 of 3");
   const [, two] = (await stepsOf(feed, feed.shipped)).filter((step) => step.role === "worker");
   expect(slot.getByTestId(`step-${two.id}`).textContent).toContain("cut the cycle at the root");
+});
+
+test("the card shows the last gate and the fix-push counter", async () => {
+  const feed = shared();
+  host!.bb.storage.database().prepare("UPDATE orch_runs SET fix_pushes = 2 WHERE id = ?").run(feed.shipped);
+  const slot = open(feed, feed.shipped);
+  const pushes = await slot.findByTestId("fix-pushes");
+  expect(pushes.textContent).toContain("2 of 3");
+  const gate = slot.getByTestId("gate");
+  expect(gate.textContent).toContain("green");
+  expect(gate.textContent).toMatch(/[0-9a-f]{7}/);
+  expect(gate.textContent).toContain("exit 0");
 });
 
 test("the card shows the PR link", async () => {

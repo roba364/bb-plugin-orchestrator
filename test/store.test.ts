@@ -127,3 +127,32 @@ test("old orch_managers rows stay readable after the epic migration", () => {
     checkout_base_ref: null,
   });
 });
+
+test("steps created before the snapshot columns stay readable after migration", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 4).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES ('run-old', 'OR-1', 'research', 'scout', 'active', 'thr-1', 'env-1', 'proj_x', 'sha', 1)`,
+  ).run();
+  db.prepare(
+    `INSERT INTO orch_steps (id, run_id, role, thread_id, attempt, status, verdict_json, artifact_path, started_at, ended_at)
+     VALUES ('step-old', 'run-old', 'scout', 'thr-2', 1, 'reported', '{"status":"ok"}', 'docs/orch/OR-1/research.md', 1, 2)`,
+  ).run();
+  migrateEngine(db);
+  migrateEngine(db);
+  expect(createRunStore(db).getStep("step-old")).toMatchObject({
+    id: "step-old",
+    artifact_path: "docs/orch/OR-1/research.md",
+    artifact_text: null,
+    artifact_sha256: null,
+    cached_input_tokens: null,
+    usage_at: null,
+    input_tokens: null,
+  });
+});

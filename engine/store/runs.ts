@@ -52,6 +52,10 @@ export type StepRow = {
   ended_at: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  cached_input_tokens: number | null;
+  usage_at: number | null;
+  artifact_text: string | null;
+  artifact_sha256: string | null;
 };
 
 export type EventRow = {
@@ -205,15 +209,31 @@ export function createRunStore(db: EngineDb) {
     return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(id) as StepRow;
   }
 
-  function finishStep(stepId: string, verdict: unknown, artifactPath: string): boolean {
+  function finishStep(
+    stepId: string,
+    verdict: unknown,
+    artifactPath: string,
+    artifact?: { text: string; sha256: string },
+  ): boolean {
     return (
       db
         .prepare(
-          `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, ended_at = ?
-           WHERE id = ? AND status = 'running'`,
+          `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, artifact_text = ?,
+             artifact_sha256 = ?, ended_at = ? WHERE id = ? AND status = 'running'`,
         )
-        .run(JSON.stringify(verdict), artifactPath, Date.now(), stepId).changes === 1
+        .run(
+          JSON.stringify(verdict),
+          artifactPath,
+          artifact?.text ?? null,
+          artifact?.sha256 ?? null,
+          Date.now(),
+          stepId,
+        ).changes === 1
     );
+  }
+
+  function getStep(stepId: string): StepRow | undefined {
+    return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(stepId) as StepRow | undefined;
   }
 
   function runningStepByThread(threadId: string): StepRow | undefined {
@@ -339,6 +359,7 @@ export function createRunStore(db: EngineDb) {
     activeRunForManager,
     startStep,
     finishStep,
+    getStep,
     runningStepByThread,
     runningStep,
     failStep,

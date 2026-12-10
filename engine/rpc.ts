@@ -1,10 +1,13 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-import { profilesOf, type EngineContext } from "./context";
+import { findTask, profilesOf, type EngineContext } from "./context";
 import { profilesView, profilesViewSchema } from "./profiles/view";
+import { artifactView, historyOf, type ArtifactAvailability } from "./run-view";
 
 const json = z.json();
+
+const availabilitySchema = z.enum(["stored", "path_only", "overwritten"]);
 
 export const engineRpcContract = defineRpcContract({
   orchGetProfiles: { input: z.null(), output: profilesViewSchema },
@@ -14,6 +17,7 @@ export const engineRpcContract = defineRpcContract({
       .object({
         id: z.string(),
         taskKey: z.string(),
+        taskTitle: z.string().nullable(),
         chain: z.string(),
         state: z.string(),
         status: z.string(),
@@ -26,6 +30,7 @@ export const engineRpcContract = defineRpcContract({
         mergedAt: z.number().nullable(),
         createdAt: z.number(),
         finishedAt: z.number().nullable(),
+        history: z.object({ limited: z.boolean(), note: z.string().nullable() }),
         steps: z.array(
           z.object({
             id: z.string(),
@@ -35,6 +40,14 @@ export const engineRpcContract = defineRpcContract({
             status: z.string(),
             verdict: json.nullable(),
             artifactPath: z.string().nullable(),
+            artifact: z
+              .object({
+                path: z.string(),
+                sha256: z.string().nullable(),
+                bytes: z.number().nullable(),
+                availability: availabilitySchema,
+              })
+              .nullable(),
             startedAt: z.number(),
             endedAt: z.number().nullable(),
           }),
@@ -45,18 +58,35 @@ export const engineRpcContract = defineRpcContract({
       })
       .nullable(),
   },
+  orchGetArtifact: {
+    input: z.object({ stepId: z.string().min(1) }).strict(),
+    output: z
+      .object({
+        stepId: z.string(),
+        path: z.string().nullable(),
+        sha256: z.string().nullable(),
+        text: z.string().nullable(),
+        availability: availabilitySchema.or(z.literal("none")),
+      })
+      .nullable(),
+  },
 });
 
 export function registerRpc(context: EngineContext): void {
   const { bb, store } = context;
   bb.rpc.register(engineRpcContract, {
     orchGetProfiles: () => profilesView(profilesOf(context)),
-    orchGetRun({ runId }) {
+    async orchGetRun({ runId }) {
       const run = store.getRun(runId);
       if (!run) return null;
+      const steps = store.listSteps(run.id);
+      const taskTitle = await findTask(context, run.task_key)
+        .then((task) => task?.title ?? null)
+        .catch(() => null);
       return {
         id: run.id,
         taskKey: run.task_key,
+        taskTitle,
         chain: run.chain,
         state: run.state,
         status: run.status,
@@ -69,7 +99,8 @@ export function registerRpc(context: EngineContext): void {
         mergedAt: run.merged_at,
         createdAt: run.created_at,
         finishedAt: run.finished_at,
-        steps: store.listSteps(run.id).map((step) => ({
+        history: historyOf(steps),
+        steps: steps.map((step) => ({
           id: step.id,
           role: step.role,
           threadId: step.thread_id,
@@ -77,6 +108,7 @@ export function registerRpc(context: EngineContext): void {
           status: step.status,
           verdict: step.verdict_json === null ? null : JSON.parse(step.verdict_json),
           artifactPath: step.artifact_path,
+          artifact: artifactView(step, steps),
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),
@@ -86,6 +118,18 @@ export function registerRpc(context: EngineContext): void {
           kind: event.kind,
           payload: JSON.parse(event.payload_json),
         })),
+      };
+    },
+    orchGetArtifact({ stepId }) {
+      const step = store.getStep(stepId);
+      if (!step) return null;
+      const view = artifactView(step, store.listSteps(step.run_id));
+      return {
+        stepId: step.id,
+        path: view?.path ?? null,
+        sha256: view?.sha256 ?? null,
+        text: step.artifact_text,
+        availability: (view?.availability ?? "none") as ArtifactAvailability | "none",
       };
     },
   });

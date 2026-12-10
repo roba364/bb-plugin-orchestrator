@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -9,12 +9,14 @@ const state = vi.hoisted(() => ({ root: "" }));
 vi.mock("../engine/profiles/root", () => ({ pluginRoot: () => state.root }));
 
 import { loadProfiles } from "../engine/profiles/load";
+import { createRunStore } from "../engine/store/runs";
 import {
   activate,
   agentConfig,
   driveTo,
   driveToWorker,
   getRun,
+  host,
   LAUNCHER,
   launch,
   MANAGER_CTX,
@@ -201,4 +203,30 @@ test("a skill is matched by the name in its SKILL.md, not by the directory", asy
   editProfile("worker", (text) => text.replace("  - dir-name", "  - real-name"));
   const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(started.isError).toBe(false);
+});
+
+test("a Manager on a run with a legacy snapshot keeps the tools of the current profile", async () => {
+  makeRoot();
+  const harness = await activate();
+  const base = resolve("test/fixtures/legacy-snapshot");
+  const roles: Record<string, string> = {};
+  for (const name of readdirSync(join(base, "roles"))) roles[name.slice(0, -3)] = readFileSync(join(base, "roles", name), "utf8");
+  createRunStore(host!.bb.storage.database()).createRun({
+    taskKey: "OR-1",
+    taskId: "0".repeat(26),
+    chain: "implement",
+    state: "scout",
+    managerThreadId: MANAGER_CTX.threadId,
+    worktreeEnvId: "env-legacy",
+    worktreePath: "/tmp/none",
+    worktreeBranch: "bb/orch/OR-1",
+    projectId: "proj_x",
+    profileVersion: "old",
+    profileSnapshot: JSON.stringify({ profiles: readFileSync(join(base, "Profiles.md"), "utf8"), roles }),
+  });
+  const current = loadProfiles(state.root);
+  if (!current.ok) throw new Error(current.errors.join("\n"));
+  expect((await agentConfig(harness, { role: "manager" }, MANAGER_CTX.threadId)).tools).toEqual(
+    [...current.roles.get("manager")!.tools].sort(),
+  );
 });

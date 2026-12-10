@@ -98,7 +98,7 @@ What enforces each key:
 | `writes: false` | the text of the role prompt only; nothing stops a write at run time | none |
 | `selection` | read and shown in the Profiles tab; written by the A/B selection | test/profile-loader.test.ts |
 
-Limits: the built-in tools of a provider (shell, editor) are not governed by a profile. A run reads the profiles from the snapshot taken when it started, so a later edit changes only new runs. The load result carries a `fingerprint` (sha256 of every profile, role and this file) that identifies the exact set of roles.
+Limits: the built-in tools of a provider (shell, editor) are not governed by a profile. A run reads the profiles from the snapshot taken when it started, so a later edit changes only new runs. After a plugin restart with broken profile files the retro thread starts without tools until the files are fixed. The load result carries a `fingerprint` (sha256 of every profile, role and this file) that identifies the exact set of roles.
 
 ## research
 

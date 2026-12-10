@@ -161,7 +161,7 @@ export function registerTools(context: EngineContext): void {
     if (role === "manager" || role === "retro") {
       const active = role === "manager" ? store.activeRunForManager(config.thread.id) : undefined;
       const snapshot = active ? profilesOfRun(active) : null;
-      let source = snapshot?.ok ? snapshot : null;
+      let source = snapshot?.ok && snapshot.files.roleProfiles ? snapshot : null;
       if (!source) {
         const current = profilesOf(context);
         if (current.ok) lastLoaded = current;

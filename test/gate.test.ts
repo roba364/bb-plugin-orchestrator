@@ -346,3 +346,25 @@ test("a red gate of another command does not block an ok report", async () => {
   const accepted = await reportRole(harness, shipper, "shipper", OK, "OR-1", { prepared: false });
   expect(accepted.isError).toBe(false);
 });
+
+test("a command that did not run does not fix the gate command", async () => {
+  const harness = await activate();
+  const { shipper } = await atShipper(harness);
+  const typo = await gateTool(harness, shipper, "pnpm-chek-does-not-exist");
+  expect(typo.gate).toMatchObject({ state: "red", exitCode: 127 });
+  const correct = await gateTool(harness, shipper, "test 1 = 1");
+  expect(correct.gate).toMatchObject({ state: "green" });
+  const bypass = await gateTool(harness, shipper, "true");
+  expect(bypass.isError).toBe(true);
+  expect(bypass.text).toContain("test 1 = 1");
+});
+
+test("a timed out gate does not fix the gate command", async () => {
+  limits.timeoutMs = 150;
+  const harness = await activate();
+  const { shipper } = await atShipper(harness);
+  const slow = await gateTool(harness, shipper, `node -e "setTimeout(() => {}, 3000)"`);
+  expect(slow.gate).toMatchObject({ state: "red", exitCode: null });
+  const other = await gateTool(harness, shipper, "true");
+  expect(other.gate).toMatchObject({ state: "green" });
+});

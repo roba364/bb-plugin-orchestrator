@@ -139,7 +139,7 @@ export async function runGate(
       message: `a gate is already running (${running.command} on ${running.head.slice(0, 7)}); poll it with orch_gate without a command`,
     };
   }
-  const pinned = store.firstGate(run.id)?.command;
+  const pinned = store.pinnedGate(run.id)?.command;
   if (pinned !== undefined && pinned !== trimmed) {
     return {
       ok: false,

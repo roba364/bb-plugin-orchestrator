@@ -179,6 +179,12 @@ export function createRunStore(db: EngineDb) {
       .get(taskKey) as RunRow | undefined;
   }
 
+  function activeRunForManager(threadId: string): RunRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_runs WHERE manager_thread_id = ? AND status = 'active' LIMIT 1")
+      .get(threadId) as RunRow | undefined;
+  }
+
   function startStep(runId: string, role: string, threadId: string): StepRow {
     const id = randomUUID();
     const previous = db
@@ -321,6 +327,7 @@ export function createRunStore(db: EngineDb) {
     releaseFeedback,
     getRun,
     activeRunForTask,
+    activeRunForManager,
     startStep,
     finishStep,
     runningStepByThread,

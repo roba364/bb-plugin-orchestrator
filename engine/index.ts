@@ -1,6 +1,7 @@
 import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
 import { createReservations, type EngineContext, type NeedsYouInput, type Tracker } from "./context";
+import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
 import { reconcileRunningSteps } from "./reconcile";
@@ -19,6 +20,7 @@ export function registerEngine(
   migrateEngine(db);
   const context: EngineContext = { bb, store: createRunStore(db), tracker, needsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
+  registerEpicTools(context);
   registerRpc(context);
   registerEvents(context);
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });

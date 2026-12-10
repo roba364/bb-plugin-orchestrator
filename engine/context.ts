@@ -43,6 +43,7 @@ export type TrackerTask = {
   id: string;
   projectId: string;
   key: string;
+  number: number;
   title: string;
   description: string | null;
   status: string;

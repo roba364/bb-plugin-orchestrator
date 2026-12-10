@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
+import { epicChildren, firstUnclosed } from "./epic";
 import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
@@ -20,14 +21,14 @@ import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
 
-const MANAGER_TOOLS = ["orch_start_run", "orch_spawn_role", "orch_transition", "orch_finish"];
+const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
 
-function fail(text: string): PluginAgentToolResult {
+export function fail(text: string): PluginAgentToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-function succeed(value: unknown): PluginAgentToolResult {
+export function succeed(value: unknown): PluginAgentToolResult {
   return JSON.stringify(value);
 }
 
@@ -157,7 +158,28 @@ export function registerTools(context: EngineContext): void {
     }),
     async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
       const manager = store.getManager(ctx.threadId);
-      if (!manager || manager.task_key !== taskKey) {
+      if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
+      if (manager.epic === 1) {
+        if (taskKey === manager.task_key) {
+          return fail(`${taskKey} is the epic itself; start its sub-tasks one by one (orch_next_task tells which)`);
+        }
+        const children = await epicChildren(context, manager.task_key);
+        if (!children) return fail(`epic ${manager.task_key} not found`);
+        if (!children.some((child) => child.key === taskKey)) {
+          return fail(`${taskKey} is not a sub-task of ${manager.task_key}`);
+        }
+        const expected = firstUnclosed(children);
+        if (!expected || expected.key !== taskKey) {
+          return fail(
+            expected
+              ? `${taskKey} is not the next sub-task of ${manager.task_key}; the next one is ${expected.key}`
+              : `every sub-task of ${manager.task_key} is closed`,
+          );
+        }
+        if (store.activeRunForManager(ctx.threadId)) {
+          return fail("the previous run of this Manager is still active; finish it before the next sub-task");
+        }
+      } else if (manager.task_key !== taskKey) {
         return fail(`this thread is not the Manager of ${taskKey}`);
       }
       if (manager.fixed_chain && manager.fixed_chain !== chainId) {

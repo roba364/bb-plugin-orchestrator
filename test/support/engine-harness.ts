@@ -265,14 +265,14 @@ export async function transition(harness: Harness, runId: string, to: string, re
   return tool(harness, "orch_transition", { runId, to, ...(reason ? { reason } : {}) });
 }
 
-export async function driveTo(harness: Harness, runId: string, role: string) {
+export async function driveTo(harness: Harness, runId: string, role: string, taskKey = "OR-1") {
   const run = await getRun(harness, runId);
   const states: string[] = profiles().chains.get(run.chain)!.states;
   let index = states.indexOf(run.state);
   while (states[index] !== role) {
     const current = states[index]!;
     const threadId = await spawnRole(harness, runId, current);
-    expect((await reportRole(harness, threadId, current)).isError).toBe(false);
+    expect((await reportRole(harness, threadId, current, undefined, taskKey)).isError).toBe(false);
     index += 1;
     expect((await transition(harness, runId, states[index]!)).isError).toBe(false);
   }
@@ -329,4 +329,52 @@ export async function toolNames(harness: Harness, pluginMetadata: Record<string,
   } as any;
   const resolved = await harness.resolveAgentConfiguration({ ...base, pluginMetadata });
   return resolved.tools.map((entry) => entry.name).sort();
+}
+
+export async function taskByKey(harness: Harness, taskKey: string) {
+  const { task: found } = (await harness.callRpc("getTaskByKey", { taskKey })) as any;
+  return found as { id: string; key: string; title: string; description: string | null; status: string; parentTaskId: string | null };
+}
+
+export async function setStatus(harness: Harness, taskKey: string, status: string) {
+  const found = await taskByKey(harness, taskKey);
+  const result = (await harness.callRpc("updateTask", { taskId: found.id, status })) as any;
+  expect(result.ok).toBe(true);
+}
+
+async function createTaskRpc(harness: Harness, projectId: string, title: string, parentTaskId: string | null) {
+  const created = (await harness.callRpc("createTask", { projectId, title, description: `${title} body`, parentTaskId })) as any;
+  expect(created.ok).toBe(true);
+  return created.task as { id: string; key: string };
+}
+
+export async function seedEpic(
+  harness: Harness,
+  options: { children: number; closed?: Record<string, string>; link?: string | null; prefix?: string } = { children: 2 },
+) {
+  const prefix = options.prefix ?? "OR";
+  const existing = ((await harness.callRpc("listProjects", {})) as any).projects as { id: string; prefix: string }[];
+  if (!existing.some((project) => project.prefix === prefix)) {
+    await seedProject(harness, prefix, options.link === undefined ? LINKED_PROJECT : options.link);
+  }
+  const project = (((await harness.callRpc("listProjects", {})) as any).projects as { id: string; prefix: string }[]).find(
+    (entry) => entry.prefix === prefix,
+  )!;
+  const epic = await createTaskRpc(harness, project.id, `${prefix} epic`, null);
+  const children: string[] = [];
+  for (let index = 0; index < options.children; index += 1) {
+    const child = await createTaskRpc(harness, project.id, `${prefix} sub-task ${index + 1}`, epic.id);
+    children.push(child.key);
+  }
+  for (const [key, status] of Object.entries(options.closed ?? {})) await setStatus(harness, key, status);
+  return { epic: epic.key, children };
+}
+
+export async function finishResearch(harness: Harness, runId: string, taskKey: string, ctx = MANAGER_CTX) {
+  const spawned = await tool(harness, "orch_spawn_role", { runId, role: "scout" }, ctx);
+  expect(spawned.isError).toBe(false);
+  const threadId = JSON.parse(spawned.text).threadId as string;
+  const reported = await reportRole(harness, threadId, "scout", undefined, taskKey);
+  expect(reported.isError).toBe(false);
+  return tool(harness, "orch_finish", { runId, status: "done" }, ctx);
 }

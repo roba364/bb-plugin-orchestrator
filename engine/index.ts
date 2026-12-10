@@ -1,6 +1,6 @@
 import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
-import { createReservations, type EngineContext, type NeedsYouInput, type Tracker } from "./context";
+import { createReservations, type EngineContext, type Tracker } from "./context";
 import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
@@ -26,11 +26,11 @@ function publishEvent(bb: BbPluginApi) {
 
 export function registerEngine(
   bb: BbPluginApi,
-  { tracker, needsYou }: { tracker: Tracker; needsYou: (input: NeedsYouInput) => void | Promise<void> },
+  { tracker, needsYou, withdrawNeedsYou }: Pick<EngineContext, "needsYou" | "withdrawNeedsYou"> & { tracker: Tracker },
 ) {
   const db = bb.storage.database();
   migrateEngine(db);
-  const context: EngineContext = { bb, store: createRunStore(db, { onEvent: publishEvent(bb) }), tracker, needsYou, root: pluginRoot(), ...createReservations() };
+  const context: EngineContext = { bb, store: createRunStore(db, { onEvent: publishEvent(bb) }), tracker, needsYou, withdrawNeedsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
   registerEpicTools(context);
   registerRpc(context);

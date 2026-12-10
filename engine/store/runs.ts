@@ -57,6 +57,14 @@ export type SpawnRow = {
   resolved_at: number | null;
 };
 
+export type ReadyRow = {
+  run_id: string;
+  head: string;
+  state: "candidate" | "notified";
+  item_id: string | null;
+  updated_at: number;
+};
+
 export type StepRow = {
   id: string;
   run_id: string;
@@ -208,6 +216,32 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     );
     const now = Date.now();
     for (const item of items) insert.run(runId, item.key, item.kind, stepId, now);
+  }
+
+  function getReady(runId: string): ReadyRow | undefined {
+    return db.prepare("SELECT * FROM orch_pr_ready WHERE run_id = ?").get(runId) as ReadyRow | undefined;
+  }
+
+  function listReady(): ReadyRow[] {
+    return db.prepare("SELECT * FROM orch_pr_ready ORDER BY updated_at, rowid").all() as ReadyRow[];
+  }
+
+  function setReadyCandidate(runId: string, head: string): void {
+    db.prepare(
+      `INSERT INTO orch_pr_ready (run_id, head, state, item_id, updated_at) VALUES (?, ?, 'candidate', NULL, ?)
+       ON CONFLICT(run_id) DO UPDATE SET head = excluded.head, state = 'candidate', item_id = NULL, updated_at = excluded.updated_at`,
+    ).run(runId, head, Date.now());
+  }
+
+  function setReadyNotified(runId: string, head: string, itemId: string | null): void {
+    db.prepare(
+      `INSERT INTO orch_pr_ready (run_id, head, state, item_id, updated_at) VALUES (?, ?, 'notified', ?, ?)
+       ON CONFLICT(run_id) DO UPDATE SET head = excluded.head, state = 'notified', item_id = excluded.item_id, updated_at = excluded.updated_at`,
+    ).run(runId, head, itemId, Date.now());
+  }
+
+  function deleteReady(runId: string): void {
+    db.prepare("DELETE FROM orch_pr_ready WHERE run_id = ?").run(runId);
   }
 
   function releaseFeedback(stepId: string): void {
@@ -582,6 +616,11 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     listActiveRuns,
     listWatchingRuns,
     deliveredKeys,
+    getReady,
+    listReady,
+    setReadyCandidate,
+    setReadyNotified,
+    deleteReady,
     markDelivered,
     releaseFeedback,
     getRun,

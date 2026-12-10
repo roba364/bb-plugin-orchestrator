@@ -99,6 +99,13 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_runs ADD COLUMN recovery_count INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE orch_runs ADD COLUMN attention_json TEXT",
   "ALTER TABLE orch_managers ADD COLUMN replaced_by TEXT",
+  `CREATE TABLE IF NOT EXISTS orch_pr_ready (
+     run_id TEXT PRIMARY KEY REFERENCES orch_runs(id),
+     head TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('candidate', 'notified')),
+     item_id TEXT,
+     updated_at INTEGER NOT NULL
+   )`,
 ];
 
 export function migrateEngine(db: EngineDb): void {

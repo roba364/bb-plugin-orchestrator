@@ -7,6 +7,11 @@ export type PrView = {
   mergedAt: string | null;
   headRefOid: string;
   statusCheckRollup: Record<string, unknown>[];
+  checksReported: boolean;
+  isDraft?: boolean;
+  mergeable?: string;
+  mergeStateStatus?: string;
+  reviewDecision?: string | null;
 };
 
 export type ReviewThread = {
@@ -25,6 +30,8 @@ const MAX_PAGES = 5;
 const MAX_BODY = 2000;
 const FAILED_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE"]);
 const FAILED_STATES = new Set(["FAILURE", "ERROR"]);
+
+const VIEW_FIELDS = "state,mergedAt,headRefOid,statusCheckRollup,isDraft,mergeable,mergeStateStatus,reviewDecision";
 
 const THREADS_QUERY = `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -66,12 +73,17 @@ async function ghJson(args: string[]): Promise<unknown> {
 }
 
 export async function readPr(url: string): Promise<PrView> {
-  const value = (await ghJson(["pr", "view", url, "--json", "state,mergedAt,headRefOid,statusCheckRollup"])) as Partial<PrView>;
+  const value = (await ghJson(["pr", "view", url, "--json", VIEW_FIELDS])) as Partial<PrView>;
   return {
     state: value.state ?? "OPEN",
     mergedAt: value.mergedAt ?? null,
     headRefOid: value.headRefOid ?? "",
     statusCheckRollup: Array.isArray(value.statusCheckRollup) ? value.statusCheckRollup : [],
+    checksReported: Array.isArray(value.statusCheckRollup),
+    isDraft: typeof value.isDraft === "boolean" ? value.isDraft : undefined,
+    mergeable: typeof value.mergeable === "string" ? value.mergeable : undefined,
+    mergeStateStatus: typeof value.mergeStateStatus === "string" ? value.mergeStateStatus : undefined,
+    reviewDecision: value.reviewDecision === null || typeof value.reviewDecision === "string" ? value.reviewDecision : undefined,
   };
 }
 

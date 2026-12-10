@@ -208,10 +208,14 @@ export async function task(harness: Harness) {
   return task as { id: string; status: string };
 }
 
-export async function comments(harness: Harness): Promise<string[]> {
-  const { id } = await task(harness);
-  const result = (await harness.callRpc("listComments", { taskId: id })) as any;
+export async function allComments(harness: Harness, taskKey = "OR-1"): Promise<string[]> {
+  const { task: found } = (await harness.callRpc("getTaskByKey", { taskKey })) as any;
+  const result = (await harness.callRpc("listComments", { taskId: found.id })) as any;
   return result.comments.map((comment: { body: string }) => comment.body);
+}
+
+export async function comments(harness: Harness): Promise<string[]> {
+  return (await allComments(harness)).filter((body) => !body.startsWith("**manager · triage"));
 }
 
 export function writeArtifact(

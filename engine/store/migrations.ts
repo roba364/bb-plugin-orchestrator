@@ -64,6 +64,8 @@ export const ENGINE_MIGRATIONS: string[] = [
      delivered_at INTEGER NOT NULL,
      PRIMARY KEY (run_id, key)
    )`,
+  "ALTER TABLE orch_managers ADD COLUMN epic INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE orch_managers ADD COLUMN fixed_chain TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

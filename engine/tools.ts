@@ -150,11 +150,18 @@ export function registerTools(context: EngineContext): void {
     name: "orch_start_run",
     description:
       "Start an orchestrator run for a task: creates the run and the task worktree. Manager only.",
-    parameters: z.object({ taskKey: z.string().min(1), chain: z.string().min(1) }),
-    async execute({ taskKey, chain: chainId }, ctx) {
+    parameters: z.object({
+      taskKey: z.string().min(1),
+      chain: z.string().min(1),
+      reason: z.string().trim().min(1),
+    }),
+    async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
       const manager = store.getManager(ctx.threadId);
       if (!manager || manager.task_key !== taskKey) {
         return fail(`this thread is not the Manager of ${taskKey}`);
+      }
+      if (manager.fixed_chain && manager.fixed_chain !== chainId) {
+        return fail(`the chain is fixed by the user to "${manager.fixed_chain}"; start the run with it`);
       }
       const profiles = profilesOf(context);
       if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
@@ -212,7 +219,16 @@ export function registerTools(context: EngineContext): void {
           branchName: environment.branchName,
         });
         if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
-        store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
+        store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version, reason: triage });
+        try {
+          await tracker.call("createComment", {
+            taskId: task.id,
+            body: `**manager · triage · ${chain.id}**\n\n${triage}`,
+            notify: false,
+          });
+        } catch (error) {
+          store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
+        }
         return succeed({
           runId: run.id,
           taskKey,

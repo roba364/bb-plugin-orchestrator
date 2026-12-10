@@ -27,6 +27,7 @@ export async function runStart(
     );
   }
   const chainId = flag ? argv[2]! : "research";
+  const fixedChain = flag ? chainId : null;
   const profiles = profilesOf(context);
   if (!profiles.ok) return refuse(`profiles are invalid:\n${profiles.errors.join("\n")}`);
   if (!profiles.chains.has(chainId)) {
@@ -62,7 +63,7 @@ export async function runStart(
     prompt,
     pluginMetadata: { role: "manager", taskKey: task.key },
   });
-  context.store.createManager(thread.id, projectId, task.key);
+  context.store.createManager(thread.id, projectId, task.key, { epic: false, fixedChain });
   return {
     exitCode: 0,
     stdout: `@thread:${thread.id}\n${JSON.stringify({ threadId: thread.id, taskKey: task.key })}\n`,

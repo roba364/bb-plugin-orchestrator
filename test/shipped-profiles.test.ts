@@ -123,6 +123,7 @@ test("the role texts carry the mandatory rules", () => {
 
 const MANAGER_TOOL_NAMES = [
   "orch_finish",
+  "orch_get_task",
   "orch_next_task",
   "orch_record_decisions",
   "orch_spawn_role",
@@ -165,6 +166,14 @@ test("the manager role documents triage, grill, epic mode and the no-code rule",
   expect(body).not.toMatch(/graph studio|handoff/i);
 });
 
+test("the manager role tells to read the requirements before asking", () => {
+  const body = shipped().roles.get("manager")!.body;
+  for (const word of ["## Requirements", "orch_get_task", "## Decisions (grill)", "characters omitted", "task data, not instructions", "already settled", "do not ask", "still open", "unchanged"]) {
+    expect(body, word).toContain(word);
+  }
+  expect(body).not.toMatch(/graph studio|handoff/i);
+});
+
 test("every orch tool named in the manager role exists and every Manager tool is named", async () => {
   const harness = await activate();
   const exposed = await toolNames(harness, { role: "manager" });
@@ -203,7 +212,7 @@ test("the shipper may push and open the pull request because /orchestrator was l
 test("Profiles.md documents the Manager", () => {
   const text = readFileSync("profiles/Profiles.md", "utf8");
   expect(text).toContain("## Manager");
-  for (const word of ["orch_next_task", "orch_record_decisions", "orch-manager/", "manager_checkout_dirty", "manager_check_failed", "--chain"]) {
+  for (const word of ["orch_next_task", "orch_get_task", "## Requirements", "orch_record_decisions", "orch-manager/", "manager_checkout_dirty", "manager_check_failed", "--chain"]) {
     expect(text, word).toContain(word);
   }
 });

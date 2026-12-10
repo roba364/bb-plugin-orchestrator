@@ -17,6 +17,7 @@ import {
   type EngineContext,
 } from "./context";
 import { attemptHandoff } from "./handoff";
+import { MANAGER_TOOLS } from "./manager-spawn";
 import { notifyManager } from "./notify";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
@@ -24,7 +25,6 @@ import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
 
-const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
 
 export function fail(text: string): PluginAgentToolResult {

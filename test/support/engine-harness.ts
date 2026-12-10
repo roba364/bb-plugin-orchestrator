@@ -364,6 +364,32 @@ async function createTaskRpc(harness: Harness, projectId: string, title: string,
   return created.task as { id: string; key: string };
 }
 
+export async function createTaskText(
+  harness: Harness,
+  input: { title: string; description: string; parentTaskId?: string | null; prefix?: string },
+) {
+  const prefix = input.prefix ?? "OR";
+  const listed = () => harness.callRpc("listProjects", {}) as Promise<{ projects: { id: string; prefix: string }[] }>;
+  if (!(await listed()).projects.some((project) => project.prefix === prefix)) await seedProject(harness, prefix, LINKED_PROJECT);
+  const project = (await listed()).projects.find((entry) => entry.prefix === prefix)!;
+  const created = (await harness.callRpc("createTask", {
+    projectId: project.id,
+    title: input.title,
+    description: input.description,
+    parentTaskId: input.parentTaskId ?? null,
+  })) as any;
+  expect(created.ok).toBe(true);
+  return created.task as { id: string; key: string };
+}
+
+export function managerPrompts(harness: Harness): string[] {
+  return harness.inspection.sdk
+    .callsTo("threads.spawn")
+    .map((call) => call[0] as { prompt: string; pluginMetadata?: { role?: string } })
+    .filter((request) => request.pluginMetadata?.role === "manager")
+    .map((request) => request.prompt);
+}
+
 export async function seedEpic(
   harness: Harness,
   options: { children: number; closed?: Record<string, string>; link?: string | null; prefix?: string } = { children: 2 },

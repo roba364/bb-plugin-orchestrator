@@ -182,6 +182,7 @@ export async function runStart(
       task,
       epic,
       fixedChain: parsed.chainId,
+      description: task.description ?? null,
     });
   } catch (error) {
     return discard(`could not start the Manager: ${reason(error)}`);

@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { enforceManagerCheckout } from "./checkout";
 import { findTask, type EngineContext, type TrackerTask } from "./context";
+import type { ManagerRow } from "./store/runs";
+import { clipTaskText } from "./task-text";
 import { fail, succeed } from "./tools";
 
 const CLOSED = new Set(["done", "in_review", "canceled"]);
@@ -16,6 +18,22 @@ export async function epicChildren(context: EngineContext, epicKey: string): Pro
     sort: "manual",
   })) as { tasks: TrackerTask[] };
   return [...tasks].sort((left, right) => left.number - right.number);
+}
+
+function describe(description: string | null | undefined): { description: string; truncated: boolean } {
+  const clipped = clipTaskText(description ?? "");
+  return { description: clipped.text, truncated: clipped.truncated };
+}
+
+export async function manageableTaskError(
+  context: EngineContext,
+  manager: ManagerRow,
+  taskKey: string,
+): Promise<string | null> {
+  if (taskKey === manager.task_key) return null;
+  const children = manager.epic === 1 ? await epicChildren(context, manager.task_key) : null;
+  if (children?.some((child) => child.key === taskKey)) return null;
+  return `${taskKey} is neither the task of this Manager nor a sub-task of its epic`;
 }
 
 export function isClosed(task: TrackerTask): boolean {
@@ -46,11 +64,35 @@ export function registerEpicTools(context: EngineContext): void {
       return succeed({
         epicKey,
         next: next
-          ? { key: next.key, title: next.title, status: next.status, activeRunId: store.activeRunForTask(next.key)?.id ?? null }
+          ? {
+              key: next.key,
+              title: next.title,
+              status: next.status,
+              activeRunId: store.activeRunForTask(next.key)?.id ?? null,
+              ...describe(next.description),
+            }
           : null,
         remaining: children.filter((child) => !isClosed(child)).length,
         closed: children.filter(isClosed).map((child) => child.key),
       });
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "orch_get_task",
+    description:
+      "Manager only: the key, title, status and the whole description of a task (the Manager's own task, the epic or one of its sub-tasks), read from the tracker now. Use it when the prompt or orch_next_task says 'characters omitted'.",
+    parameters: z.object({ taskKey: z.string().min(1) }),
+    async execute({ taskKey }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
+      const manager = store.getActingManager(ctx.threadId);
+      if (!manager) return fail("this thread is not the Manager");
+      const refused = await manageableTaskError(context, manager, taskKey);
+      if (refused) return fail(refused);
+      const task = await findTask(context, taskKey);
+      if (!task) return fail(`task ${taskKey} not found`);
+      return succeed({ key: task.key, title: task.title, status: task.status, description: task.description ?? "" });
     },
   });
 
@@ -64,12 +106,8 @@ export function registerEpicTools(context: EngineContext): void {
       if (unclean) return unclean;
       const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail("this thread is not the Manager");
-      if (taskKey !== manager.task_key) {
-        const children = manager.epic === 1 ? await epicChildren(context, manager.task_key) : null;
-        if (!children?.some((child) => child.key === taskKey)) {
-          return fail(`${taskKey} is neither the task of this Manager nor a sub-task of its epic`);
-        }
-      }
+      const refused = await manageableTaskError(context, manager, taskKey);
+      if (refused) return fail(refused);
       const task = await findTask(context, taskKey);
       if (!task) return fail(`task ${taskKey} not found`);
       const description = [task.description ?? "", `## Decisions (grill)\n${decisions}`]

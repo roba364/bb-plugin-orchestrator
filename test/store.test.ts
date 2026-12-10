@@ -360,3 +360,22 @@ test("a second active run for one task id is rejected by the store", () => {
   expect(store.blockRun(second.id)).toBe(true);
   expect(store.createRun({ ...NEW_RUN, taskKey: "NEW-1", taskId: "t-1" }).status).toBe("active");
 });
+
+test("old runs stay readable after the gate migration and orch_gates takes only its four states", () => {
+  const db = oldDb("CREATE TABLE IF NOT EXISTS orch_gates");
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES ('run-old', 'OR-1', 'research', 'scout', 'active', 'thr-1', 'env-1', 'proj_x', 'sha', 1)`,
+  ).run();
+  migrateEngine(db);
+  migrateEngine(db);
+  const store = createRunStore(db);
+  expect(store.getRun("run-old")).toMatchObject({ fix_pushes: 0, pushed_head: null, pr_text_sha: null });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM orch_gates").get()).toEqual({ n: 0 });
+  const insert = db.prepare(
+    "INSERT INTO orch_gates (id, run_id, head, command, state, started_at) VALUES (?, 'run-old', 'abc', 'true', ?, 1)",
+  );
+  for (const state of ["running", "green", "red", "lost"]) insert.run(`g-${state}`, state);
+  expect(() => insert.run("g-bad", "done")).toThrow();
+});

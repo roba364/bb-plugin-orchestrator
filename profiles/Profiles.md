@@ -12,35 +12,38 @@ chains:
     states: [scout, planner, worker, shipper, watcher, done, blocked]
     terminals: [done, blocked]
     max_rework: 3
+    fix_push_budget: 3
     transitions:
       scout: [planner, blocked]
       planner: [worker, blocked]
       worker: [shipper, { to: planner, when: { status: plan_invalid } }, blocked]
-      shipper: [{ to: watcher, when: { status: ok } }, blocked]
+      shipper: [{ to: watcher, when: { status: ok } }, { to: worker, when: { status: gate_failed } }, blocked]
       watcher: [done, { to: worker, when: { status: fix } }, blocked]
   implement:
     initial: scout
     states: [scout, planner, worker, reviewer, shipper, watcher, done, blocked]
     terminals: [done, blocked]
     max_rework: 3
+    fix_push_budget: 3
     transitions:
       scout: [planner, blocked]
       planner: [worker, blocked]
       worker: [reviewer, { to: planner, when: { status: plan_invalid } }, blocked]
       reviewer: [shipper, worker, blocked]
-      shipper: [{ to: watcher, when: { status: ok } }, blocked]
+      shipper: [{ to: watcher, when: { status: ok } }, { to: worker, when: { status: gate_failed } }, blocked]
       watcher: [done, { to: worker, when: { status: fix } }, blocked]
   bugfix:
     initial: scout
     states: [scout, planner, worker, reviewer, shipper, watcher, done, blocked]
     terminals: [done, blocked]
     max_rework: 3
+    fix_push_budget: 3
     transitions:
       scout: [planner, blocked]
       planner: [worker, blocked]
       worker: [reviewer, { to: planner, when: { status: plan_invalid } }, blocked]
       reviewer: [shipper, worker, blocked]
-      shipper: [{ to: watcher, when: { status: ok } }, blocked]
+      shipper: [{ to: watcher, when: { status: ok } }, { to: worker, when: { status: gate_failed } }, blocked]
       watcher: [done, { to: worker, when: { status: fix } }, blocked]
 ---
 
@@ -63,6 +66,7 @@ Chains are declared in the frontmatter of this file:
 - `states` and `terminals`: every non-terminal state is a role file; terminals come last in `states`.
 - `transitions`: allowed next states for each state. An entry is a state id or `{ to: <state>, when: { status: <status> } }`; `when` allows the transition only after the role of the source state reported that verdict status, and the status must be one the role can report. A target may appear once per source state.
 - `max_rework`: how many times one loop may be redone; required.
+- `fix_push_budget`: optional integer of at least 1; how many pushes into an already open pull request one run may make (see Local gate, PR text and fix-push budget). It is part of the profile version of the run. Without it the chain has no push budget.
 
 Transition rules:
 
@@ -115,8 +119,9 @@ When a role with `writes: true` (only the worker) reports `ok`, the plugin check
 
 Shipper:
 
-- Verdict `ok` or `blocked`, fields `summary` and `pr_url`. With `ok`, `pr_url` must match `https://github.com/<owner>/<repo>/pull/<number>` exactly (no query, no trailing slash); otherwise the report is refused in the same thread, nothing is counted and the step stays `running`. The plugin checks only the format, it never asks GitHub. The string is stored in the run as given; a later ship must report the same URL (a different one is refused in the same thread), and the brief of a shipper that starts with a stored URL has a `## Pull request` section so it updates that pull request.
+- Verdict `ok`, `blocked` or `gate_failed`, fields `summary` and `pr_url`. With `ok`, `pr_url` must match `https://github.com/<owner>/<repo>/pull/<number>` exactly (no query, no trailing slash); otherwise the report is refused in the same thread, nothing is counted and the step stays `running`. The plugin checks only the format, it never asks GitHub. The string is stored in the run as given; a later ship must report the same URL (a different one is refused in the same thread), and the brief of a shipper that starts with a stored URL has a `## Pull request` section so it updates that pull request.
 - `shipper -> watcher` is allowed only after `ok`; after `blocked` the Manager finishes the run as `blocked`.
+- `shipper -> worker` is allowed only after `gate_failed` (see below).
 
 Watcher (`long_lived: true`, one thread per pull request round):
 
@@ -133,3 +138,20 @@ PR service `orch-pr-watch`:
 - A pull request closed without merge blocks the run (Needs you card).
 - A `gh` error is logged once as the event `pr_poll_failed` and the run is left as it is.
 - The watcher thread itself is not stopped when the run finishes; it stays idle.
+
+## Local gate, PR text and fix-push budget
+
+Local gate (tool `orch_gate`, shipper only):
+
+- The shipper takes the gate command from the repository rules (`AGENTS.md`) and calls `orch_gate { command }`. The plugin runs it with `sh -c` in the run worktree and stores the result in `orch_gates` (state `running`, `green`, `red` or `lost`, the exit code and the last 8 KB of output). The result is bound to `HEAD`.
+- A dirty tree (anything outside `docs/orch/<KEY>/`, untracked files included) has no gate. A green gate for the same `HEAD` and command is reused without running again. A call answers within about 50 seconds; a longer gate answers `running` and the shipper polls with `orch_gate` without `command`. A gate is killed after 30 minutes and is `red`. A plugin reload turns a `running` gate into `lost`, which is never green.
+- A shipper `ok` is accepted only when the last gate on `HEAD` is `green`, the tree is clean and `HEAD` is pushed (the local push target ref equals `HEAD`); the check reads only local git. Otherwise the report is refused in the same thread, `report_invalid` is logged and the step stays `running`.
+- `gate_failed` is accepted only when the last gate on `HEAD` is `red`. The shipper pushes nothing, writes the output into `ship.md` and the run goes back to the worker through the loop `shipper>worker` (limited by `max_rework`), never to the watcher.
+
+PR text:
+
+- The first shipper writes the title and body once. A shipper that has a `## Pull request` section only pushes: no `gh pr edit`, no change of the title or the body. The plugin never writes to the pull request; it records the event `pr_text_edited` once per changed title or body it sees while polling.
+
+Fix-push budget:
+
+- A fix push is an accepted shipper `ok` after the pull request was opened with a `HEAD` that differs from the previously pushed one. When `fix_push_budget` pushes are spent, `orch_transition worker` from the watcher is refused, the run is `blocked` with a Needs you card and the event `fix_budget_exhausted`. The Runs tab shows the counter.

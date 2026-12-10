@@ -265,6 +265,8 @@ test("reviewer and planner reports are not guarded", async () => {
   expect((await reportRole(harness, reviewer, "reviewer", { status: "ok", summary: "fine" })).isError).toBe(false);
   expect((await transition(harness, runId, "shipper")).isError).toBe(false);
   put("lib/shipped.ts");
+  git("add", "-A");
+  git("commit", "-q", "-m", "work");
   const shipper = await spawnRole(harness, runId, "shipper");
   expect((await reportRole(harness, shipper, "shipper")).isError).toBe(false);
   expect((await transition(harness, runId, "watcher")).isError).toBe(false);

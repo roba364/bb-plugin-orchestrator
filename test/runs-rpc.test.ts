@@ -3,7 +3,9 @@ import { expect, test, vi } from "vitest";
 
 import {
   activate,
+  driveTo,
   driveToWorker,
+  gateTool,
   getRun,
   host,
   reportRole,
@@ -240,4 +242,26 @@ test("orchListRuns lists runs newest first with task title, chain, state, status
   });
   const limited = (await harness.callRpc("orchListRuns", { limit: 1 })) as any;
   expect(limited.runs.map((run: any) => run.id)).toEqual([newer]);
+});
+
+test("orchGetRun returns the last gate and the fix-push counter", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "oneshot");
+  const research = await getRun(harness, runId);
+  expect(research.gate).toBeNull();
+  expect(research.fixPushes).toEqual({ used: 0, max: 3 });
+  await driveTo(harness, runId, "shipper");
+  const shipper = await spawnRole(harness, runId, "shipper");
+  const command = "sh -c 'echo boom >&2; exit 3'";
+  const gate = await gateTool(harness, shipper, command);
+  const view = await getRun(harness, runId);
+  expect(view.gate).toMatchObject({ state: "red", head: gate.gate!.head, exitCode: 3, command });
+  expect(view.gate.tail).toContain("boom");
+  expect(view.gate.endedAt).toEqual(expect.any(Number));
+});
+
+test("a chain without a shipper has no push budget in the view", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "research");
+  expect((await getRun(harness, runId)).fixPushes).toEqual({ used: 0, max: null });
 });

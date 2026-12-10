@@ -4,6 +4,7 @@ import { completeRun } from "./finish";
 import { notifyManager } from "./notify";
 import { retireLeft, retireReady, syncReadiness } from "./pr-ready";
 import { feedbackMessage, newFeedback, readPr, readThreads, type PrView, type ReviewThread } from "./pr";
+import { sha256 } from "./scope";
 import type { RunRow } from "./store/runs";
 
 const INTERVAL_MS = 60_000;
@@ -93,6 +94,13 @@ export function createPrWatcher(context: EngineContext) {
         await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${reason}`);
       }
       return;
+    }
+    if (view.text !== undefined) {
+      const sha = sha256(view.text);
+      if (run.pr_text_sha !== sha) {
+        if (run.pr_text_sha !== null) store.recordEvent(run.id, "pr_text_edited", { at: Date.now() });
+        store.setPrTextSha(run.id, sha);
+      }
     }
     let threads;
     try {

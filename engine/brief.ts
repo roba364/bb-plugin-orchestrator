@@ -57,7 +57,18 @@ export function buildBrief({ role, task, epic = null, worktree, artifactPath, ea
           "",
         ]
       : []),
-    ...(prUrl ? ["## Pull request", prUrl, ""] : []),
+    ...(prUrl
+      ? [
+          "## Pull request",
+          prUrl,
+          ...(role.id === "shipper"
+            ? ["", "The pull request exists: only push; do not run gh pr edit and do not change the title or the body."]
+            : []),
+          "",
+        ]
+      : role.id === "shipper"
+        ? ["## New pull request", "No pull request exists yet: write the title and body once, as the repository rules say.", ""]
+        : []),
     "## Artifact",
     artifactPath,
     "",

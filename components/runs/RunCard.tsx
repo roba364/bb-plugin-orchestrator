@@ -182,6 +182,22 @@ export function RunCard({ runId }: { runId: string }) {
               ))}
             </ul>
           )}
+          {run.fixPushes.max !== null && (
+            <p data-testid="fix-pushes" className="text-xs">
+              Fix pushes: {run.fixPushes.used} of {run.fixPushes.max}
+            </p>
+          )}
+          {run.gate !== null && (
+            <div data-testid="gate" className="text-xs">
+              <p>
+                Gate: {run.gate.state} · {run.gate.head.slice(0, 7)}
+                {run.gate.exitCode !== null && ` · exit ${run.gate.exitCode}`}
+              </p>
+              {run.gate.state === "red" && run.gate.tail !== "" && (
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{run.gate.tail}</pre>
+              )}
+            </div>
+          )}
           <ol className="flex flex-col gap-2">
             {run.steps.map((step) => (
               <StepRow key={step.id} step={step} />

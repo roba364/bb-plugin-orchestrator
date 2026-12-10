@@ -40,6 +40,7 @@ test("tool exposure follows the thread role", async () => {
   const { runId } = await startRun(harness);
   expect(await toolNames(harness, { role: "manager" })).toEqual(["orch_finish", "orch_get_task", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_start_run", "orch_transition"]);
   expect(await toolNames(harness, { role: "scout", runId })).toEqual(["orch_report"]);
+  expect(await toolNames(harness, { role: "shipper", runId })).toEqual(["orch_gate", "orch_report"]);
   expect(await toolNames(harness, { role: "bogus", runId })).toEqual([]);
   expect(await toolNames(harness, { role: "scout" })).toEqual([]);
   expect(await toolNames(harness, { role: "scout", runId: "unknown-run" })).toEqual([]);

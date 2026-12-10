@@ -33,6 +33,7 @@ export async function sweepAll(context: EngineContext): Promise<void> {
 }
 
 export async function reconcileRunningSteps(context: EngineContext): Promise<void> {
+  context.store.markLostGates();
   await sweepAll(context);
   await backfillUsage(context);
 }

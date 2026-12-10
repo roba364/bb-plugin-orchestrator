@@ -30,6 +30,7 @@ test("registers the orchestrator tools and a configuration provider", async () =
   const { inspection } = await activate();
   expect(inspection.registrations.agentTools.map((tool) => tool.name).sort()).toEqual([
     "orch_finish",
+    "orch_gate",
     "orch_get_task",
     "orch_next_task",
     "orch_record_decisions",

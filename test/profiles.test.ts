@@ -63,8 +63,20 @@ test("parses Profiles.md chains", () => {
     transitions: { scout: ["done", "blocked"] },
     conditions: {},
     maxRework: 3,
+    fixPushBudget: null,
   });
 });
+
+test("parses fix_push_budget into the chain", () => {
+  expect(loaded("budget").chains.get("research")!.fixPushBudget).toBe(2);
+});
+
+test.each(["budget-zero", "budget-negative", "budget-float", "budget-string"])(
+  "rejects an invalid fix_push_budget (%s)",
+  (name) => {
+    expect(errorsOf(name)).toContain("fix_push_budget");
+  },
+);
 
 test("keeps role body as prompt text", () => {
   expect(loaded("valid").roles.get("scout")!.body).toBe(

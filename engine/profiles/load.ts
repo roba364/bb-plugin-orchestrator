@@ -184,6 +184,7 @@ function loadChains(
       transitions,
       conditions,
       maxRework: spec.max_rework,
+      fixPushBudget: spec.fix_push_budget ?? null,
     });
   }
   return chains;

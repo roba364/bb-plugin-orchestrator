@@ -10,7 +10,7 @@ export async function blockRun(
   context: EngineContext,
   run: RunRow,
   reason: string,
-  cause: "rework_limit" | "no_report" | "manager" | "pr_closed" | "watcher_stuck" | "spawn_conflict",
+  cause: "rework_limit" | "no_report" | "manager" | "pr_closed" | "watcher_stuck" | "spawn_conflict" | "fix_budget",
 ): Promise<boolean> {
   const { store, tracker } = context;
   if (!store.blockRun(run.id)) return false;

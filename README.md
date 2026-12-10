@@ -241,7 +241,7 @@ What a role runs on lives in `profiles/<role>.yaml` (provider, model, reasoning,
 The stand picks the model of each role from measurements, not by assignment. Everything is in `eval/` and `engine/ab/`; the live runs are done by hand, in this order.
 
 ```
-bb orchestrator ab prepare <sandbox-dir>                       # commit eval/ort/base on ab/base, write eval/ort/base.sha
+bb orchestrator ab prepare <sandbox-dir>                       # commit eval/ort/base on ab/base
 bb orchestrator ab run <role> <candidate> [--case <id>] [--repeat <n>] [--approved-extra]
 bb orchestrator ab collect <run id | retro id> [--observation <file>]
 bb orchestrator ab grade <run id>                              # planner and reviewer only

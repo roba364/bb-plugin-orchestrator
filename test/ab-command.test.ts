@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({ root: "" }));
 vi.mock("../engine/profiles/root", () => ({ pluginRoot: () => state.root }));
 
 import { resultPath } from "../engine/ab/config";
-import { freezeStand } from "../engine/ab/freeze";
+import { checkFreeze, freezeStand } from "../engine/ab/freeze";
 import { treeHashOf } from "../engine/ab/fixtures";
 import { record } from "./support/ab-records";
 import { commitRoot, makeStandRoot, ortEnvironment } from "./support/ab-stand";
@@ -53,7 +53,7 @@ test("ab freeze refuses a dirty tree", async () => {
   expect(String(result.stderr)).toContain("clean");
 });
 
-test("ab prepare commits the base into the sandbox on ab/base and records the SHA", async () => {
+test("ab prepare commits the base into the sandbox on ab/base and leaves the frozen files alone", async () => {
   const harness = await stand();
   const sandbox = mkdtempSync(join(tmpdir(), "orch-sandbox-"));
   dirs.push(sandbox);
@@ -63,7 +63,11 @@ test("ab prepare commits the base into the sandbox on ab/base and records the SH
   expect(execFileSync("git", ["-C", sandbox, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()).toBe(sha);
   expect(execFileSync("git", ["-C", sandbox, "branch", "--show-current"], { encoding: "utf8" }).trim()).toBe("ab/base");
   expect(execFileSync("git", ["-C", sandbox, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim()).toBe(treeHashOf(join(state.root, "eval/ort/base")));
-  expect(readFileSync(join(state.root, "eval/ort/base.sha"), "utf8").trim()).toBe(sha);
+  expect(existsSync(join(state.root, "eval/ort/base.sha"))).toBe(false);
+  expect(freezeStand(state.root).ok).toBe(true);
+  const again = await harness.runCli(["ab", "prepare", sandbox], LAUNCHER);
+  expect(again.exitCode, String(again.stderr)).toBe(0);
+  expect(checkFreeze(state.root, "control")).toMatchObject({ ok: true });
 });
 
 test("an extra run needs the user's approval flag", async () => {

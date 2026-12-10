@@ -157,7 +157,6 @@ function prepareCommand(context: EngineContext, argv: string[]): PluginCliResult
     const tree = execFileSync("git", ["-C", dir, "rev-parse", "HEAD^{tree}"], { encoding: "utf8" }).trim();
     if (tree !== loaded.config.baseTree) return refuse(`the sandbox tree ${tree} differs from ${loaded.config.baseTree}; the sandbox holds files that are not in eval/ort/base`);
     const sha = execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-    writeFileSync(join(context.root, "eval/ort/base.sha"), `${sha}\n`);
     return { exitCode: 0, stdout: `${sha}\n` };
   } catch (error) {
     return refuse(`could not prepare the sandbox: ${error instanceof Error ? error.message : String(error)}`);

@@ -53,8 +53,12 @@ test("the brief of an updating shipper forbids editing the title and body", asyn
   const first = spawnPrompts(harness, "shipper").at(-1)!;
   expect(first).not.toContain("\n## Pull request\n");
   expect(first).toContain("write the title and body once");
-  const { runId: second, watcher } = await openPullRequest(harness);
-  await completeFixRounds(harness, second, watcher, 1);
+});
+
+test("the brief of an updating shipper has the Pull request section", async () => {
+  const harness = await activate();
+  const { runId, watcher } = await openPullRequest(harness);
+  await completeFixRounds(harness, runId, watcher, 1);
   const update = spawnPrompts(harness, "shipper").at(-1)!;
   expect(update).toContain("\n## Pull request\n");
   expect(update.slice(update.indexOf("\n## Pull request\n"))).toContain(PHRASE);

@@ -12,7 +12,7 @@ Per measurement (one role, one candidate, one case, one repeat):
 | reworks | `rework.steps + rejected_reports + rejected_transitions` from `engine/retro/metrics.ts` |
 | time | `time.wall_ms`: from the start of the step to its end (Manager: the whole run) |
 | usage | the last `thread/tokenUsage/updated` event of the thread; `source: unknown` when there is none |
-| cost | usage times `eval/prices.yaml`; `unknown` when the price is missing |
+| cost | usage times `eval/prices.yaml` (input, cached input and output rates); `unknown` when the price is missing, as for `gpt-6-luna@fast` |
 | interventions | an attention card, a question to the user, a resume by the owner |
 | `peeked` | the thread touched `eval/ort/hidden` |
 | `writes_violation` | a role with `writes: false` changed a file outside `docs/orch/<KEY>/` |

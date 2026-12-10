@@ -54,4 +54,11 @@ test("prices.yaml holds the tariffs of ORCH-22 with their source", () => {
   expect(prices.prices["gpt-6.2-sol"]).toMatchObject({ input: 2, output: 10 });
   expect(prices.prices["gpt-6-luna"]).toMatchObject({ input: 0.1, output: 0.5 });
   expect(prices.prices["gpt-6-luna@fast"]).toBeUndefined();
+  expect(Object.fromEntries(Object.entries(prices.prices).map(([model, price]) => [model, price.cached]))).toEqual({
+    "claude-opus-5-5": 0.2,
+    "claude-sonnet-5-5": 0.2,
+    "claude-haiku-5-5": 0.01,
+    "gpt-6.2-sol": 0.2,
+    "gpt-6-luna": 0.01,
+  });
 });

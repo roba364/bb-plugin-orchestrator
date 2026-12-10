@@ -1,3 +1,4 @@
+import { clearAttention, raiseAttention } from "./attention";
 import { profilesOfRun, type EngineContext } from "./context";
 import type { RunRow, StepRow } from "./store/runs";
 import { nextAfterReport } from "./transitions";
@@ -82,10 +83,15 @@ export async function attemptHandoff(context: EngineContext, stepId: string): Pr
     store.recordEvent(run.id, "manager_notify_failed", { reason, stepId: step.id, attempt });
     const nextAt = attempt < MAX_HANDOFF_ATTEMPTS ? Date.now() + HANDOFF_BACKOFF_MS[attempt - 1]! : null;
     store.markHandoffFailed(step.id, reason, nextAt);
+    if (attempt >= MAX_HANDOFF_ATTEMPTS) {
+      store.recordEvent(run.id, "delivery_stalled", { stepId: step.id, attempts: attempt, reason });
+      await raiseAttention(context, run, { kind: "delivery_stalled", reason, action: HANDOFF_OWNER_ACTION });
+    }
     return `Manager notification failed: ${reason}`;
   }
   store.markHandoffDelivered(step.id);
   store.recordEvent(run.id, "handoff_delivered", { stepId: step.id, attempt });
+  clearAttention(context, run.id, "delivery_stalled");
   return null;
 }
 

@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { attentionOf } from "./attention";
 import { HANDOFF_OWNER_ACTION, MAX_HANDOFF_ATTEMPTS } from "./handoff";
 import type { LoadResult } from "./profiles/load";
 import type { EventRow, RunRow, StepRow } from "./store/runs";
@@ -137,6 +138,7 @@ export function buildRunView({ run, steps, events, reworks, profiles, title }: R
     finishedAt: run.finished_at,
     usage: sumUsage(steps),
     delivery: deliveryOf(steps),
+    attention: attentionOf(run),
     history: historyOf(steps),
     reworks: reworks.map(({ loop, count }) => ({ loop, count, max })),
     steps: steps.map((step) => {
@@ -181,5 +183,6 @@ export function buildRunSummary(run: RunRow, steps: StepRow[], reworks: { count:
     managerThreadId: run.manager_thread_id,
     reworkTotal: reworks.reduce((sum, entry) => sum + entry.count, 0),
     usage: sumUsage(steps),
+    needsAttention: run.attention_json !== null,
   };
 }

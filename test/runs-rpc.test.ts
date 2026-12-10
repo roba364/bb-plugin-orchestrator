@@ -43,10 +43,10 @@ async function reworkRound(harness: Harness, runId: string) {
 }
 
 async function twoAttempts(harness: Harness) {
-  const { runId } = await startRun(harness, "implement");
-  await driveToWorker(harness, runId);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
+  const { runId } = await startRun(harness, "implement");
+  await driveToWorker(harness, runId);
   const first = await spawnRole(harness, runId, "worker");
   vi.setSystemTime(new Date("2026-12-10T10:05:00Z"));
   await reportWorker(harness, first, REPORT_A, "first attempt");
@@ -85,10 +85,10 @@ test("two attempts of one role keep their own time, verdict and artifact", async
 
 test("a failed attempt has its own time and no artifact", async () => {
   const harness = await activate();
-  const { runId } = await startRun(harness, "implement");
-  await driveToWorker(harness, runId);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
+  const { runId } = await startRun(harness, "implement");
+  await driveToWorker(harness, runId);
   const lost = await spawnRole(harness, runId, "worker");
   vi.setSystemTime(new Date("2026-12-10T10:03:00Z"));
   await settle(harness, lost, "idle");

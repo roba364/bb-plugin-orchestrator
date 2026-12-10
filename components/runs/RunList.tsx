@@ -33,7 +33,10 @@ export function RunList() {
                   {run.taskKey}
                   {run.taskTitle !== null && <span className="ml-2 font-normal">{run.taskTitle}</span>}
                 </span>
-                <span className="text-xs font-medium">{run.status}</span>
+                <span className="text-xs font-medium">
+                  {run.needsAttention && <span className="mr-2 text-destructive">needs you</span>}
+                  {run.status}
+                </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {run.chain} · {run.state}

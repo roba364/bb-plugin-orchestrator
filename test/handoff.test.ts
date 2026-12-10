@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 
 import plugin from "../server";
+import { HANDOFF_BACKOFF_MS, MAX_HANDOFF_ATTEMPTS } from "../engine/handoff";
 import {
   activate,
   adopt,
@@ -17,43 +18,9 @@ import {
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
+import { advance, brokenLink, clock, MINUTE, needsYouCount, stallDelivery, workingLink } from "./support/handoff";
 
 useEngineHarness();
-
-const START = new Date("2026-12-10T10:00:00Z").getTime();
-const MINUTE = 60_000;
-
-function clock() {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(START);
-}
-
-function advance(ms: number) {
-  vi.setSystemTime(Date.now() + ms);
-}
-
-function managerLine(input: unknown): string {
-  const request = input as { threadId: string; input: { text: string }[] };
-  return `${request.threadId}\n${request.input.map((part) => part.text).join("")}`;
-}
-
-function brokenLink(harness: Harness, message = "temporarily unavailable") {
-  const received: string[] = [];
-  harness.sdk.stub("threads.send", (input: unknown) => {
-    received.push(managerLine(input));
-    throw new Error(message);
-  });
-  return received;
-}
-
-function workingLink(harness: Harness) {
-  const received: string[] = [];
-  harness.sdk.stub("threads.send", (input: unknown) => {
-    received.push(managerLine(input));
-    return {};
-  });
-  return received;
-}
 
 async function kinds(harness: Harness, runId: string): Promise<string[]> {
   return (await getRun(harness, runId)).events.map((event: { kind: string }) => event.kind);
@@ -204,4 +171,55 @@ test("two sweeps in a row send one message", async () => {
   advance(2 * MINUTE);
   await Promise.all([h.runSchedule("orch-sweep"), h.runSchedule("orch-sweep")]);
   expect(received).toHaveLength(1);
+});
+
+test("an undeliverable handoff stops after the retry limit and shows the reason and one action", async () => {
+  clock();
+  const h = await activate();
+  const before = await needsYouCount(h);
+  const { runId, received } = await stallDelivery(h);
+  expect(received).toHaveLength(MAX_HANDOFF_ATTEMPTS);
+  const run = await getRun(h, runId);
+  expect(run.delivery).toEqual({
+    state: "stalled",
+    attempts: 5,
+    lastError: "temporarily unavailable",
+    nextAttemptAt: null,
+    ownerAction: expect.any(String),
+  });
+  expect(run.delivery.ownerAction).not.toContain("\n");
+  expect(run.attention).toMatchObject({
+    kind: "delivery_stalled",
+    reason: expect.stringContaining("temporarily unavailable"),
+    action: run.delivery.ownerAction,
+  });
+  expect(run.events.map((event: { kind: string }) => event.kind)).toContain("delivery_stalled");
+  const list = (await h.callRpc("orchListRuns", {})) as { runs: { id: string; needsAttention: boolean }[] };
+  expect(list.runs.find((entry) => entry.id === runId)!.needsAttention).toBe(true);
+  expect(await needsYouCount(h)).toBe(before + 1);
+  const board = (await h.callRpc("board")) as { cards: { lane: string; question?: { question: string } }[] };
+  const cards = board.cards.filter((card) => card.lane === "needs_you" && card.question?.question.includes(runId.slice(0, 8)));
+  expect(cards).toHaveLength(1);
+  expect(cards[0]!.question!.question).toContain("temporarily unavailable");
+  expect(cards[0]!.question!.question).toContain(run.delivery.ownerAction);
+  advance(HANDOFF_BACKOFF_MS.at(-1)! * 4);
+  await h.runSchedule("orch-sweep");
+  expect(received).toHaveLength(MAX_HANDOFF_ATTEMPTS);
+  expect(await needsYouCount(h)).toBe(before + 1);
+});
+
+test("orchResumeRun restarts delivery", async () => {
+  clock();
+  const h = await activate();
+  const { runId } = await stallDelivery(h);
+  const before = await needsYouCount(h);
+  const received = workingLink(h);
+  expect(await h.callRpc("orchResumeRun", { runId })).toEqual({ ok: true, reason: null });
+  expect(received).toHaveLength(1);
+  expect(received[0]).toContain("scout reported ok");
+  const run = await getRun(h, runId);
+  expect(run.attention).toBeNull();
+  expect(run.delivery.state).toBe("ok");
+  expect(await needsYouCount(h)).toBe(before);
+  expect(await h.callRpc("orchResumeRun", { runId: "missing" })).toMatchObject({ ok: false });
 });

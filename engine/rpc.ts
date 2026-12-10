@@ -3,6 +3,8 @@ import { z } from "zod";
 
 import { findTask, profilesOf, profilesOfRun, type EngineContext } from "./context";
 import { profilesView, profilesViewSchema } from "./profiles/view";
+import { clearAttention } from "./attention";
+import { sweepRun } from "./sweep";
 import { artifactView, buildRunSummary, buildRunView, type ArtifactAvailability } from "./run-view";
 
 const json = z.json();
@@ -43,6 +45,9 @@ const runViewSchema = z.object({
     nextAttemptAt: z.number().nullable(),
     ownerAction: z.string().nullable(),
   }),
+  attention: z
+    .object({ kind: z.string(), reason: z.string(), action: z.string(), at: z.number() })
+    .nullable(),
   history: z.object({ limited: z.boolean(), note: z.string().nullable() }),
   reworks: z.array(z.object({ loop: z.string(), count: z.number(), max: z.number().nullable() })),
   steps: z.array(
@@ -93,6 +98,7 @@ const runSummarySchema = z.object({
   managerThreadId: z.string(),
   reworkTotal: z.number(),
   usage: usageSumSchema,
+  needsAttention: z.boolean(),
 });
 
 export type RunViewDto = z.infer<typeof runViewSchema>;
@@ -111,6 +117,10 @@ export const engineRpcContract = defineRpcContract({
   orchListRuns: {
     input: z.object({ limit: z.number().int().min(1).max(LIST_LIMIT).optional() }).strict(),
     output: z.object({ runs: z.array(runSummarySchema) }),
+  },
+  orchResumeRun: {
+    input: z.object({ runId: z.string().min(1) }).strict(),
+    output: z.object({ ok: z.boolean(), reason: z.string().nullable() }),
   },
   orchGetArtifact: {
     input: z.object({ stepId: z.string().min(1) }).strict(),
@@ -160,6 +170,18 @@ export function registerRpc(context: EngineContext): void {
         buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), resolved.get(run.task_key) ?? null),
       );
       return { runs };
+    },
+    async orchResumeRun({ runId }) {
+      const run = store.getRun(runId);
+      if (!run) return { ok: false, reason: "run not found" };
+      if (run.status !== "active") return { ok: false, reason: `run is ${run.status}` };
+      for (const step of store.listUndeliveredHandoffs().filter((entry) => entry.run_id === run.id)) {
+        store.resetHandoff(step.id);
+      }
+      clearAttention(context, run.id);
+      store.recordEvent(run.id, "resumed_by_owner", {});
+      await sweepRun(context, run.id);
+      return { ok: true, reason: null };
     },
     orchGetArtifact({ stepId }) {
       const step = store.getStep(stepId);

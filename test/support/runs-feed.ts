@@ -102,6 +102,7 @@ export function hostRpc(harness: Harness) {
     orchListRuns: (input: unknown) => harness.callRpc("orchListRuns", input),
     orchGetRun: (input: unknown) => harness.callRpc("orchGetRun", input),
     orchGetArtifact: (input: unknown) => harness.callRpc("orchGetArtifact", input),
+    orchResumeRun: (input: unknown) => harness.callRpc("orchResumeRun", input),
   } as any;
 }
 

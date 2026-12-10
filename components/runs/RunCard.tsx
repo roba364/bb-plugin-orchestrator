@@ -4,7 +4,7 @@ import { UrlLink, useBbNavigate } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import type { RunViewDto } from "../../engine/rpc";
 import { formatDuration, formatTime, formatTokens, formatUsageSum } from "./format";
-import { useArtifact, useRunCard } from "./useRunsFeed";
+import { useArtifact, useResumeRun, useRunCard } from "./useRunsFeed";
 
 type Step = RunViewDto["steps"][number];
 
@@ -118,9 +118,24 @@ function StepRow({ step }: { step: Step }) {
   );
 }
 
+function AttentionBanner({ run, onRetry }: { run: RunViewDto; onRetry: () => void }) {
+  if (!run.attention) return null;
+  return (
+    <div data-testid="attention-banner" className="flex items-center justify-between gap-3 rounded-md border border-destructive p-3 text-xs">
+      <p>
+        {run.attention.reason}. {run.attention.action}
+      </p>
+      <Button size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 export function RunCard({ runId }: { runId: string }) {
   const navigate = useBbNavigate();
-  const { run, failure } = useRunCard(runId);
+  const { run, failure, refresh } = useRunCard(runId);
+  const resume = useResumeRun();
   return (
     <div data-testid="run-card" className="mx-auto flex max-w-4xl flex-col gap-3 p-4">
       <div>
@@ -152,6 +167,7 @@ export function RunCard({ runId }: { runId: string }) {
               )}
             </div>
           </header>
+          <AttentionBanner run={run} onRetry={() => void resume(run.id).then(() => refresh())} />
           {run.history.limited && (
             <p data-testid="history-note" className="rounded-md border p-3 text-xs">
               Earlier attempts are not preserved. {run.history.note}

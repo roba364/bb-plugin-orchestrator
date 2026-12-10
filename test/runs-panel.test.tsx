@@ -4,7 +4,8 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
-import { useEngineHarness } from "./support/engine-harness";
+import { activate, useEngineHarness } from "./support/engine-harness";
+import { clock, stallDelivery, workingLink } from "./support/handoff";
 import { advanceRun, buildFeed, hostRpc, lastSignal, REPORT_A, REPORT_B, type Feed } from "./support/runs-feed";
 
 useEngineHarness();
@@ -220,4 +221,27 @@ test("a failing artifact fetch shows the error next to the button", async () => 
   fireEvent.click(slot.getByTestId(`show-artifact-${one.id}`));
   expect((await slot.findByTestId(`artifact-error-${one.id}`)).textContent).toContain("artifact store down");
   expect(slot.queryByTestId(`artifact-${one.id}`)).toBeNull();
+});
+
+test("the card shows why the Manager cannot be reached and one button", async () => {
+  clock();
+  const harness = await activate();
+  const { runId } = await stallDelivery(harness);
+  const feed = { harness } as Feed;
+  const view = (await harness.callRpc("orchGetRun", { runId })) as any;
+  const list = open(feed);
+  expect((await list.findByTestId(`run-${runId}`)).textContent).toContain("needs you");
+  cleanup();
+  const slot = open(feed, runId);
+  const banner = await slot.findByTestId("attention-banner");
+  expect(banner.textContent).toContain(view.attention.reason);
+  expect(banner.textContent).toContain(view.attention.action);
+  const buttons = banner.querySelectorAll("button");
+  expect(buttons).toHaveLength(1);
+  expect(buttons[0]!.textContent).toBe("Retry");
+  workingLink(harness);
+  fireEvent.click(buttons[0]!);
+  await waitFor(() => expect(calls(slot, "orchResumeRun")).toHaveLength(1));
+  expect(calls(slot, "orchResumeRun")[0]!.input).toEqual({ runId });
+  await waitFor(() => expect(slot.queryByTestId("attention-banner")).toBeNull());
 });

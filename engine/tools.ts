@@ -21,7 +21,7 @@ import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
 
-const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_spawn_role", "orch_transition", "orch_finish"];
+const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
 
 export function fail(text: string): PluginAgentToolResult {
@@ -298,6 +298,13 @@ export function registerTools(context: EngineContext): void {
         if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
         const task = await findTask(context, run.task_key);
         if (!task) return fail(`task ${run.task_key} not found`);
+        const epic = task.parentTaskId
+          ? (
+              (await tracker.call("getTask", { taskId: task.parentTaskId })) as {
+                task: { key: string; title: string; description: string } | null;
+              }
+            ).task
+          : null;
         let spawned;
         try {
           const environment = await awaitReadyEnvironment(
@@ -315,6 +322,7 @@ export function registerTools(context: EngineContext): void {
             prompt: buildBrief({
               role,
               task: { key: task.key, title: task.title, description: task.description ?? "" },
+              epic,
               worktree: { path: environment.path, branch: environment.branchName },
               artifactPath: artifactFor(run.task_key, role.artifact),
               earlier: store.listSteps(run.id).map((step) => ({

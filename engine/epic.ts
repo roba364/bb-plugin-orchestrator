@@ -50,4 +50,43 @@ export function registerEpicTools(context: EngineContext): void {
       });
     },
   });
+
+  bb.agents.registerTool({
+    name: "orch_record_decisions",
+    description:
+      "Manager only: append the answers of the grill to the description of a task (the Manager's own task, the epic or one of its sub-tasks) under '## Decisions (grill)' and comment on it. Call it for the task you are about to start.",
+    parameters: z.object({ taskKey: z.string().min(1), decisions: z.string().trim().min(1) }),
+    async execute({ taskKey, decisions }, ctx) {
+      const manager = store.getManager(ctx.threadId);
+      if (!manager) return fail("this thread is not a Manager");
+      if (taskKey !== manager.task_key) {
+        const children = manager.epic === 1 ? await epicChildren(context, manager.task_key) : null;
+        if (!children?.some((child) => child.key === taskKey)) {
+          return fail(`${taskKey} is neither the task of this Manager nor a sub-task of its epic`);
+        }
+      }
+      const task = await findTask(context, taskKey);
+      if (!task) return fail(`task ${taskKey} not found`);
+      const description = [task.description ?? "", `## Decisions (grill)\n${decisions}`]
+        .filter((part) => part.trim().length > 0)
+        .join("\n\n");
+      const updated = (await context.tracker.call("updateTask", {
+        taskId: task.id,
+        description,
+        authorName: "orchestrator",
+      })) as { ok: boolean };
+      if (!updated.ok) return fail(`could not update ${taskKey}`);
+      let commented = true;
+      try {
+        await context.tracker.call("createComment", {
+          taskId: task.id,
+          body: `**manager · grill decisions**\n\n${decisions}`,
+          notify: false,
+        });
+      } catch {
+        commented = false;
+      }
+      return succeed({ taskKey, recorded: true, commented });
+    },
+  });
 }

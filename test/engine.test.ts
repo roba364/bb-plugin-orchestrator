@@ -37,7 +37,7 @@ async function spawnScout(harness: Awaited<ReturnType<typeof activate>>) {
 test("tool exposure follows the thread role", async () => {
   const harness = await activate();
   const { runId } = await startRun(harness);
-  expect(await toolNames(harness, { role: "manager" })).toEqual(["orch_finish", "orch_next_task", "orch_spawn_role", "orch_start_run", "orch_transition"]);
+  expect(await toolNames(harness, { role: "manager" })).toEqual(["orch_finish", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_start_run", "orch_transition"]);
   expect(await toolNames(harness, { role: "scout", runId })).toEqual(["orch_report"]);
   expect(await toolNames(harness, { role: "bogus", runId })).toEqual([]);
   expect(await toolNames(harness, { role: "scout" })).toEqual([]);

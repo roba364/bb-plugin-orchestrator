@@ -1,6 +1,9 @@
 import { appendFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import { expect, test, vi } from "vitest";
+
+import { MANAGER_GRACE_MS } from "../engine/manager-recovery";
 
 import {
   activate,
@@ -294,4 +297,42 @@ test("a failed Needs you card is raised again by the next call with the same cha
   expect(await attention(harness)).toBe(cards + 1);
   expect((await tool(harness, "orch_next_task", { epicKey: epic })).isError).toBe(true);
   expect(await attention(harness)).toBe(cards + 1);
+});
+
+test("a replaced Manager with a dirty checkout is refused without a Needs you card", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now());
+  const harness = await activate();
+  const { runId } = await startRun(harness, "research");
+  const lostAt = Date.now();
+  harness.sdk.stub("threads.events.list", () => []);
+  harness.sdk.stub("threads.interactions.list", () => []);
+  harness.sdk.stub("threads.get", ({ threadId }: { threadId: string }) =>
+    makeThreadResponse({
+      id: threadId,
+      status: threadId === "thr-1" ? "error" : "active",
+      updatedAt: threadId === "thr-1" ? lostAt : Date.now(),
+      parentThreadId: "launcher",
+    }),
+  );
+  vi.setSystemTime(Date.now() + MANAGER_GRACE_MS + 60_000);
+  await harness.runSchedule("orch-sweep");
+  expect(await getRun(harness, runId)).toMatchObject({ status: "active", managerThreadId: "thr-2" });
+  writeFileSync(join(managerDir, "scratch.ts"), "x\n");
+  const cards = await attention(harness);
+  const calls: [string, unknown][] = [
+    ["orch_spawn_role", { runId, role: "scout" }],
+    ["orch_start_run", { taskKey: "OR-1", chain: "research", reason: "x" }],
+    ["orch_get_task", { taskKey: "OR-1" }],
+  ];
+  for (const [name, input] of calls) {
+    const refused = await tool(harness, name, input);
+    expect(refused.isError, name).toBe(true);
+    expect(refused.text, name).toContain("not the");
+    expect(refused.text, name).not.toContain("Manager checkout");
+  }
+  expect(await attention(harness)).toBe(cards);
+  expect(await events(harness, runId, "manager_checkout_dirty")).toEqual([]);
+  expect((await tool(harness, "orch_spawn_role", { runId, role: "scout" })).isError).toBe(true);
+  expect(await attention(harness)).toBe(cards);
 });

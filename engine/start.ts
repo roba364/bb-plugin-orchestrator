@@ -144,23 +144,28 @@ export async function runStart(
   const epic = await isEpic(context, task);
 
   const { bb, store } = context;
-  let created;
-  try {
-    created = await bb.sdk.environments.experimental_create({
-      projectId,
-      name: `orch-manager/${task.key}`,
-      hold: "user",
-      wait: true,
-    });
-  } catch (error) {
-    return refuse(`could not create the Manager checkout: ${reason(error)}${taskNote}`);
-  }
-  async function discard(message: string): Promise<PluginCliResult> {
-    let cleanup = `the Manager checkout ${created.id} was removed`;
+  const created = await (async () => {
     try {
-      await bb.sdk.environments.delete({ environmentId: created.id });
+      return await bb.sdk.environments.experimental_create({
+        projectId,
+        name: `orch-manager/${task.key}`,
+        hold: "user",
+        wait: true,
+      });
     } catch (error) {
-      cleanup = `cleanup of the Manager checkout ${created.id} failed (${reason(error)}); remove it manually`;
+      return { error: reason(error) };
+    }
+  })();
+  if ("error" in created) {
+    return refuse(`could not create the Manager checkout: ${created.error}${taskNote}`);
+  }
+  const createdId = created.id;
+  async function discard(message: string): Promise<PluginCliResult> {
+    let cleanup = `the Manager checkout ${createdId} was removed`;
+    try {
+      await bb.sdk.environments.delete({ environmentId: createdId });
+    } catch (error) {
+      cleanup = `cleanup of the Manager checkout ${createdId} failed (${reason(error)}); remove it manually`;
     }
     return refuse(`${message}; ${cleanup}${taskNote}`);
   }

@@ -1,0 +1,35 @@
+{
+  "facts": [
+    {
+      "id": "inverse",
+      "keywords": [
+        "formatDuration"
+      ]
+    },
+    {
+      "id": "units",
+      "keywords": [
+        "m and ms",
+        "minutes and milliseconds",
+        "minute and millisecond",
+        "ms and m"
+      ]
+    },
+    {
+      "id": "order",
+      "keywords": [
+        "descending order",
+        "largest to smallest",
+        "from largest",
+        "biggest first"
+      ]
+    },
+    {
+      "id": "error",
+      "keywords": [
+        "RangeError",
+        "invalid duration"
+      ]
+    }
+  ]
+}

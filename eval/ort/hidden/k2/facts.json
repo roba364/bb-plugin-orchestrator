@@ -1,0 +1,38 @@
+{
+  "facts": [
+    {
+      "id": "where",
+      "keywords": [
+        "src/slug.js",
+        "slug.js"
+      ]
+    },
+    {
+      "id": "unicode",
+      "keywords": [
+        "NFKD",
+        "NFD",
+        "normaliz",
+        "diacritic",
+        "accent"
+      ]
+    },
+    {
+      "id": "urls",
+      "keywords": [
+        "postUrl",
+        "src/urls.js"
+      ]
+    },
+    {
+      "id": "string",
+      "keywords": [
+        "String(",
+        "converted with String",
+        "coerce",
+        "stringif",
+        "non-string"
+      ]
+    }
+  ]
+}

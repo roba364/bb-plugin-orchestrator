@@ -1,0 +1,37 @@
+{
+  "facts": [
+    {
+      "id": "legacy-helper",
+      "keywords": [
+        "legacy-report",
+        "own rounding",
+        "own helper"
+      ]
+    },
+    {
+      "id": "money",
+      "keywords": [
+        "src/money.js",
+        "roundMoney"
+      ]
+    },
+    {
+      "id": "frozen",
+      "keywords": [
+        "legacy-report.test",
+        "freezes the legacy",
+        "frozen",
+        "legacy output"
+      ]
+    },
+    {
+      "id": "orders",
+      "keywords": [
+        "src/orders.js",
+        "does not exist",
+        "new file",
+        "new module"
+      ]
+    }
+  ]
+}

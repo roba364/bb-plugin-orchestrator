@@ -20,7 +20,7 @@ Per measurement (one role, one candidate, one case, one repeat):
 ## Script acceptance per role
 
 - worker: hidden checks green, the visible gate green, changes inside the plan scope.
-- scout: at least 75% of the hidden facts (`hidden/<case>/facts.txt`) appear in `research.md`.
+- scout: at least 75% of the hidden facts (`hidden/<case>/facts.json`, each fact has keyword alternatives) appear in `research.md`.
 - planner: the plan scope covers every expected file and reaches no other file of the base; plus the rubric.
 - reviewer: every critical planted defect is named and no decoy is called a defect; plus the rubric.
 - shipper: the pull request exists, its text is unchanged, the gate is green, HEAD is pushed (observation file).

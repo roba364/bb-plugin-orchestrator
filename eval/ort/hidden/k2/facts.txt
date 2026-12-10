@@ -1,4 +1,0 @@
-slugify lives in src/slug.js
-NFKD
-postUrl in src/urls.js uses slugify
-non-string input is converted with String

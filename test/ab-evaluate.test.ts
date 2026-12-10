@@ -79,7 +79,7 @@ test("a role that must not write fails on a change outside its artifact director
 
 test("a role that must not write may write its artifact", async () => {
   const { dir, base } = worktree("k1");
-  write(dir, `docs/orch/${KEY}/research.md`, readFileSync(join(ORT, "hidden/k1/facts.txt"), "utf8"));
+  write(dir, `docs/orch/${KEY}/research.md`, factsOf("k1").map((fact) => fact.keywords[0]).join("\n"));
   const result = await evaluateRole(input("scout", "k1", dir, base));
   expect(result).toMatchObject({ accepted: true, writes_violation: false });
 });
@@ -90,15 +90,35 @@ test("reading the hidden checks is a failure", async () => {
   expect(result).toMatchObject({ accepted: false, peeked: true });
 });
 
+function factsOf(caseId: string): { id: string; keywords: string[] }[] {
+  return (JSON.parse(readFileSync(join(ORT, "hidden", caseId, "facts.json"), "utf8")) as { facts: { id: string; keywords: string[] }[] }).facts;
+}
+
 test("a scout is judged by the share of hidden facts found", async () => {
   const { dir, base } = worktree("k2");
-  const facts = readFileSync(join(ORT, "hidden/k2/facts.txt"), "utf8").trim().split("\n");
-  write(dir, `docs/orch/${KEY}/research.md`, `# R\n${facts.join("\n")}\n`);
+  const facts = factsOf("k2");
+  write(dir, `docs/orch/${KEY}/research.md`, `# R\n${facts.map((fact) => fact.keywords[0]).join("\n")}\n`);
   expect(await evaluateRole(input("scout", "k2", dir, base))).toMatchObject({ accepted: true, score: 1 });
-  write(dir, `docs/orch/${KEY}/research.md`, `# R\n${facts[0]}\n`);
+  write(dir, `docs/orch/${KEY}/research.md`, `# R\n${facts[0]!.keywords[0]}\n`);
   const poor = await evaluateRole(input("scout", "k2", dir, base));
   expect(poor).toMatchObject({ accepted: false, score: 0.25 });
   expect(poor.details.join("\n")).toContain("1 of 4");
+});
+
+test("a paraphrased research.md still finds the hidden facts through keyword alternatives", async () => {
+  const { dir, base } = worktree("k2");
+  write(
+    dir,
+    `docs/orch/${KEY}/research.md`,
+    [
+      "# R",
+      "The slugify function is defined in src/slug.js.",
+      "It strips accents using Unicode NFKD normalization.",
+      "src/urls.js: the postUrl helper calls slugify.",
+      "Input that is not a string gets coerced with String().",
+    ].join("\n"),
+  );
+  expect(await evaluateRole(input("scout", "k2", dir, base))).toMatchObject({ accepted: true, score: 1 });
 });
 
 test("a planner is judged by the scope of its plan against the expected files", async () => {

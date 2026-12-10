@@ -106,15 +106,15 @@ async function evaluateWorker(input: EvalInput): Promise<Outcome> {
 }
 
 function evaluateScout(input: EvalInput): Outcome {
-  const facts = lines(join(hiddenDir(input), "facts.txt"));
+  const spec = JSON.parse(readFileSync(join(hiddenDir(input), "facts.json"), "utf8")) as { facts: { id: string; keywords: string[] }[] };
   const text = readArtifact(input, "research.md");
   if (text === null) return { accepted: false, score: 0, details: ["research.md is missing"] };
-  const found = facts.filter((fact) => text.toLowerCase().includes(fact.toLowerCase()));
-  const share = facts.length === 0 ? 0 : found.length / facts.length;
+  const found = spec.facts.filter((fact) => mentions(text, fact.keywords));
+  const share = spec.facts.length === 0 ? 0 : found.length / spec.facts.length;
   return {
     accepted: share >= SCOUT_MIN_SHARE,
     score: share,
-    details: [`${found.length} of ${facts.length} hidden facts found (minimum share ${SCOUT_MIN_SHARE})`, ...facts.filter((fact) => !found.includes(fact)).map((fact) => `missing fact: ${fact}`)],
+    details: [`${found.length} of ${spec.facts.length} hidden facts found (minimum share ${SCOUT_MIN_SHARE})`, ...spec.facts.filter((fact) => !found.includes(fact)).map((fact) => `missing fact: ${fact.id}`)],
   };
 }
 

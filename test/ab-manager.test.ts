@@ -151,25 +151,47 @@ test("a worker that changed the task code does not make the Manager a writer", a
   expect(record.writes_violation).toBe(false);
 });
 
-test("a question is a call of the question tool, not a word in the prompt or a tool description", async () => {
+const call = (seq: number, type: string, id: string, tool: string) => ({ seq, type, data: { item: { id, type: "toolCall", tool } } });
+const lifecycle = (seq: number, interactionId: string, status: string, providerRequestId = `req-${interactionId}`) => ({
+  seq,
+  type: "system/userQuestion/lifecycle",
+  data: { interactionId, providerRequestId, status, payload: { kind: "user_question", questions: [] } },
+});
+const noise = [
+  { seq: 1, type: "turn/started", data: { prompt: "Do not use AskUserQuestion; request_user_input is forbidden" } },
+  { seq: 2, type: "item/completed", data: { item: { id: "i1", type: "agentMessage", text: "the tool AskUserQuestion exists" } } },
+  call(3, "item/completed", "i2", "orch_start_run"),
+];
+
+async function interventionsFor(rows: unknown[]): Promise<number> {
   const { harness, runId } = await finishedManagerRun();
-  const textOnly = [
-    { seq: 1, type: "turn/started", data: { prompt: "Do not use AskUserQuestion; request_user_input is forbidden" } },
-    { seq: 2, type: "item/completed", item: { id: "i1", type: "agentMessage", text: "the tool AskUserQuestion exists" } },
-    { seq: 3, type: "item/completed", item: { id: "i2", type: "toolCall", tool: "orch_start_run", arguments: { reason: "AskUserQuestion" } } },
-  ];
-  harness.sdk.stub("threads.events.list", () => textOnly);
-  const clean = await harness.runCli(["ab", "collect", runId], LAUNCHER);
-  expect(lastJson(String(clean.stdout))).toMatchObject({ accepted: true });
-  const asked = [
-    ...textOnly,
-    { seq: 4, type: "item/started", item: { id: "i3", type: "toolCall", tool: "AskUserQuestion" } },
-    { seq: 5, type: "item/completed", item: { id: "i3", type: "toolCall", tool: "AskUserQuestion" } },
-  ];
-  harness.sdk.stub("threads.events.list", () => asked);
-  const flagged = await harness.runCli(["ab", "collect", runId], LAUNCHER);
-  expect(lastJson(String(flagged.stdout))).toMatchObject({ accepted: false });
-  expect(String(JSON.parse(readFileSync(String(flagged.stdout).split("\n")[0]!, "utf8")).quality.details)).toContain("1 intervention");
+  harness.sdk.stub("threads.events.list", () => rows);
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  const record = JSON.parse(readFileSync(String(collected.stdout).split("\n")[0]!, "utf8")) as { intervention: boolean; quality: { details: string[] } };
+  const match = /(\d+) intervention/.exec(record.quality.details.join("\n"));
+  return record.intervention ? Number(match?.[1] ?? 1) : 0;
+}
+
+test("a word in the prompt, a message or an argument is not a question", async () => {
+  expect(await interventionsFor(noise)).toBe(0);
+});
+
+test("a log with only the host question lifecycle holds one question, however many states it has", async () => {
+  expect(await interventionsFor([...noise, lifecycle(4, "q1", "pending"), lifecycle(5, "q1", "resolved")])).toBe(1);
+});
+
+test("a log with only the question tool call holds one question", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), call(5, "item/completed", "t1", "AskUserQuestion")])).toBe(1);
+});
+
+test("the tool call and the lifecycle of one question count once when the request id is the call id", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), lifecycle(5, "q1", "pending", "t1"), lifecycle(6, "q1", "resolved", "t1")])).toBe(1);
+});
+
+test("when the two cannot be matched the larger of the unique counts is used", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), lifecycle(5, "q1", "pending", "other")])).toBe(1);
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), call(5, "item/started", "t2", "AskUserQuestion"), lifecycle(6, "q1", "pending", "other")])).toBe(2);
 });
 
 test("collecting a run again overwrites its record", async () => {

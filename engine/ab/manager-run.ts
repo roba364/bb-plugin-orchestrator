@@ -28,16 +28,27 @@ export const MANAGER_DECISIONS = [
 const ASK_TOOL = /^(askuserquestion|ask_user_question|request_user_input|requestuserinput)$/i;
 
 function askedQuestions(rows: unknown[]): number {
-  const ids = new Set<string>();
+  const interactions = new Map<string, string>();
+  const calls = new Set<string>();
   for (const row of rows) {
-    const record = row as { type?: unknown; item?: unknown; data?: { item?: unknown } };
-    if (record.type !== "item/started" && record.type !== "item/completed") continue;
-    const item = (record.item ?? record.data?.item) as { id?: unknown; type?: unknown; tool?: unknown; name?: unknown } | undefined;
-    if (!item || (item.type !== "toolCall" && item.type !== "mcpToolCall")) continue;
-    const name = String(item.tool ?? item.name ?? "").split(/[:/]/).at(-1) ?? "";
-    if (ASK_TOOL.test(name)) ids.add(String(item.id ?? `row-${ids.size}`));
+    const record = row as { type?: unknown; data?: Record<string, unknown> };
+    const data = record.data ?? {};
+    if (record.type === "system/userQuestion/lifecycle") {
+      const payload = data.payload as { kind?: unknown } | undefined;
+      if (payload?.kind === "user_question" && typeof data.interactionId === "string") {
+        interactions.set(data.interactionId, String(data.providerRequestId ?? ""));
+      }
+    } else if (record.type === "item/started" || record.type === "item/completed") {
+      const item = data.item as { id?: unknown; type?: unknown; tool?: unknown } | undefined;
+      if (item?.type !== "toolCall") continue;
+      const name = String(item.tool ?? "").split(/[:/]/).at(-1) ?? "";
+      if (ASK_TOOL.test(name)) calls.add(String(item.id ?? `call-${calls.size}`));
+    }
   }
-  return ids.size;
+  const requests = new Set(interactions.values());
+  const matched = [...calls].filter((id) => requests.has(id)).length;
+  if (matched === 0) return Math.max(interactions.size, calls.size);
+  return interactions.size + calls.size - matched;
 }
 
 export type ManagerStart =

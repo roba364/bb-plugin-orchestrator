@@ -377,9 +377,9 @@ export function tick(): Promise<void> {
 
 export const GOOD_VERDICT = { verdict: { status: "ok", summary: "Export loops on cycles" } };
 
-export async function agentConfig(harness: Harness, pluginMetadata: Record<string, string>) {
+export async function agentConfig(harness: Harness, pluginMetadata: Record<string, string>, threadId = "t") {
   const base = {
-    thread: { id: "t", title: null, parentThreadId: null, sourceThreadId: null },
+    thread: { id: threadId, title: null, parentThreadId: null, sourceThreadId: null },
     project: { id: LAUNCHER_PROJECT, kind: "standard", name: "P", gitRemoteUrl: null },
     environment: null,
     host: null,

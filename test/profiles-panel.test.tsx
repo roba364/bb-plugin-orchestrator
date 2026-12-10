@@ -86,6 +86,10 @@ test("the panel shows the service tier, the tools and the selection with its res
   expect(worker.textContent).toContain("orch_report");
   expect(worker.textContent).toContain("selected");
   expect(worker.textContent).toContain("eval/results/worker.md");
+  const link = worker.querySelector("a");
+  expect(link?.textContent).toBe("eval/results/worker.md");
+  expect(link?.getAttribute("href")).toBe("eval/results/worker.md");
+  expect(slot.getByTestId("role-scout").querySelector("a")).toBeNull();
   const scout = slot.getByTestId("role-scout");
   expect(scout.textContent).toContain("default");
   expect(scout.textContent).toContain("pending");

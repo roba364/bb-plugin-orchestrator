@@ -3,16 +3,6 @@ import type { RoleDef } from "./profiles/schema";
 import { spawnSettingsOf } from "./profiles/apply";
 import { clipTaskText } from "./task-text";
 
-export const MANAGER_TOOLS = [
-  "orch_start_run",
-  "orch_next_task",
-  "orch_get_task",
-  "orch_record_decisions",
-  "orch_spawn_role",
-  "orch_transition",
-  "orch_finish",
-];
-
 export type SpawnManagerInput = {
   role: RoleDef;
   projectId: string;
@@ -44,7 +34,7 @@ export async function spawnManager(context: EngineContext, input: SpawnManagerIn
     `Chain: ${input.fixedChain ? `${input.fixedChain} (fixed by the user)` : "choose by triage"}`,
     "",
     "## Tools",
-    `${MANAGER_TOOLS.map((name) => `\`${name}\``).join(", ")} are available in this thread.`,
+    `${input.role.tools.map((name) => `\`${name}\``).join(", ")} are available in this thread.`,
     ...(input.appendix ? ["", input.appendix] : []),
     ...(input.description !== undefined ? ["", "## Requirements", REQUIREMENTS_FRAME, requirementsText(input.description)] : []),
   ].join("\n");

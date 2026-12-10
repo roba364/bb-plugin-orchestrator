@@ -17,6 +17,8 @@ import {
   getRun,
   LAUNCHER,
   launch,
+  MANAGER_CTX,
+  managerPrompts,
   spawnRole,
   startRun,
   tool,
@@ -157,4 +159,46 @@ test("a profile naming a skill the plugin does not ship fails to load", async ()
   const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain('profiles/worker.yaml: skill "ghost-skill" is not shipped in skills/');
+});
+
+test("the Manager and retro keep their tools while the profile files are broken", async () => {
+  makeRoot();
+  const harness = await activate();
+  const manager = loadProfiles(state.root);
+  if (!manager.ok) throw new Error(manager.errors.join("\n"));
+  await startRun(harness, "implement");
+  expect(await toolNames(harness, { role: "retro" })).toEqual([...manager.roles.get("retro")!.tools].sort());
+  writeFileSync(join(state.root, "profiles", "manager.yaml"), "broken: [");
+  writeFileSync(join(state.root, "profiles", "retro.yaml"), "broken: [");
+  const expected = [...manager.roles.get("manager")!.tools].sort();
+  expect((await agentConfig(harness, { role: "manager" }, MANAGER_CTX.threadId)).tools).toEqual(expected);
+  expect(await toolNames(harness, { role: "retro" })).toEqual([...manager.roles.get("retro")!.tools].sort());
+});
+
+test("the Manager prompt lists the tools of its profile", async () => {
+  makeRoot();
+  editProfile("manager", (text) => text.replace("  - orch_finish\n", ""));
+  git("add", "-A");
+  git("commit", "-qm", "manager tools");
+  const harness = await activate();
+  await launch(harness);
+  const prompt = managerPrompts(harness)[0]!;
+  const line = prompt.split("\n").find((entry) => entry.endsWith("are available in this thread."))!;
+  expect(line).toContain("`orch_spawn_role`");
+  expect(line).not.toContain("orch_finish");
+});
+
+test("a skill is matched by the name in its SKILL.md, not by the directory", async () => {
+  makeRoot();
+  const harness = await activate();
+  await launch(harness);
+  mkdirSync(join(state.root, "skills", "dir-name"), { recursive: true });
+  writeFileSync(join(state.root, "skills", "dir-name", "SKILL.md"), "---\nname: real-name\ndescription: x\n---\n");
+  editProfile("worker", (text) => text.replace("skills: []", "skills:\n  - dir-name"));
+  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('skill "dir-name" is not shipped in skills/');
+  editProfile("worker", (text) => text.replace("  - dir-name", "  - real-name"));
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
+  expect(started.isError).toBe(false);
 });

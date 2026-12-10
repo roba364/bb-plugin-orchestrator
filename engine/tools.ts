@@ -25,6 +25,7 @@ import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
 import { spawnSettingsOf } from "./profiles/apply";
+import type { LoadResult } from "./profiles/load";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
@@ -153,11 +154,20 @@ export function registerTools(context: EngineContext): void {
     return { from: moved.from, reason: moved.reason ?? "", artifactPath: artifactFor(run.task_key, artifact) };
   }
 
+  let lastLoaded: Extract<LoadResult, { ok: true }> | null = null;
+
   bb.agents.configure((config) => {
     const role = config.pluginMetadata.role;
     if (role === "manager" || role === "retro") {
-      const profiles = profilesOf(context);
-      const definition = profiles.ok ? profiles.roles.get(role) : undefined;
+      const active = role === "manager" ? store.activeRunForManager(config.thread.id) : undefined;
+      const snapshot = active ? profilesOfRun(active) : null;
+      let source = snapshot?.ok ? snapshot : null;
+      if (!source) {
+        const current = profilesOf(context);
+        if (current.ok) lastLoaded = current;
+        source = lastLoaded;
+      }
+      const definition = source?.roles.get(role);
       return { tools: definition?.tools ?? [], skills: definition?.skills ?? [] };
     }
     if (typeof role === "string") {

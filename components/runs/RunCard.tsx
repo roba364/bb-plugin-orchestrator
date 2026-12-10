@@ -75,7 +75,9 @@ function StepRow({ step }: { step: Step }) {
         <span className="font-medium">{step.status}</span>
       </div>
       <p className="mt-1 text-muted-foreground">
-        {step.settings ? `${step.settings.provider} · ${step.settings.model} · ${step.settings.reasoning}` : "settings unknown"}
+        {step.settings
+          ? `${step.settings.provider} · ${step.settings.model} · ${step.settings.reasoning}${step.settings.serviceTier ? ` · tier ${step.settings.serviceTier}` : ""}`
+          : "settings unknown"}
       </p>
       <p className="mt-1 text-muted-foreground">
         {formatTime(step.startedAt)} ·{" "}

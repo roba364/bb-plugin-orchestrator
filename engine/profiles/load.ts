@@ -151,14 +151,24 @@ function readFiles(root: string, errors: string[]): ProfileFiles {
   return files;
 }
 
+function skillNameOf(file: string): string | null {
+  const split = splitFrontmatter(readFileSync(file, "utf8"));
+  if ("error" in split || typeof split.data !== "object" || split.data === null) return null;
+  const name = (split.data as { name?: unknown }).name;
+  return typeof name === "string" && name !== "" ? name : null;
+}
+
 function readSkillNames(root: string): Set<string> {
   const directory = join(root, "skills");
   if (!existsSync(directory)) return new Set();
-  return new Set(
-    readdirSync(directory, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && existsSync(join(directory, entry.name, "SKILL.md")))
-      .map((entry) => entry.name),
-  );
+  const names = new Set<string>();
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const file = join(directory, entry.name, "SKILL.md");
+    if (!entry.isDirectory() || !existsSync(file)) continue;
+    const name = skillNameOf(file);
+    if (name) names.add(name);
+  }
+  return names;
 }
 
 export function fingerprintOf(files: ProfileFiles): string {

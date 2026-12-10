@@ -25,7 +25,14 @@ function RoleCard({ role }: { role: Role }) {
         <dt className="text-muted-foreground">selection</dt>
         <dd>
           {role.selection.status}
-          {role.selection.results !== null && ` · ${role.selection.results}`}
+          {role.selection.results !== null && (
+            <>
+              {" · "}
+              <a href={role.selection.results} className="underline">
+                {role.selection.results}
+              </a>
+            </>
+          )}
           {role.selection.runs !== null && ` · ${role.selection.runs} runs`}
         </dd>
         <dt className="text-muted-foreground">skills</dt>

@@ -76,6 +76,24 @@ test("unknown usage is shown as unknown, never as 0", async () => {
   expect(text).not.toMatch(/\b0\b/);
 });
 
+test("a step shows its service tier when one is set", async () => {
+  const feed = shared();
+  const run = (await feed.harness.callRpc("orchGetRun", { runId: feed.shipped })) as any;
+  const worker = run.steps.find((step: any) => step.role === "worker");
+  const scout = run.steps.find((step: any) => step.role === "scout");
+  const withTier = {
+    ...run,
+    steps: run.steps.map((step: any) =>
+      step.id === worker.id ? { ...step, settings: { ...step.settings, serviceTier: "fast" } } : step,
+    ),
+  };
+  const rpc = { ...hostRpc(feed.harness), orchGetRun: async () => withTier };
+  const slot = renderSlot(panel(), { subPath: feed.shipped }, { rpc });
+  await slot.findByTestId(`step-${worker.id}`);
+  expect(slot.getByTestId(`step-${worker.id}`).textContent).toContain("tier fast");
+  expect(slot.getByTestId(`step-${scout.id}`).textContent).not.toContain("tier");
+});
+
 test("the card shows a timeline row per step with thread link, verdict, artifact, time and tokens", async () => {
   const feed = shared();
   const slot = open(feed, feed.shipped);

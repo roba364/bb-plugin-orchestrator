@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 
-import { MANAGER_TOOLS } from "../engine/manager-spawn";
 import { KNOWN_TOOLS } from "../engine/profiles/known-tools";
 import { loadProfiles } from "../engine/profiles/load";
 import { activate, toolNames, useEngineHarness } from "./support/engine-harness";
@@ -225,8 +224,18 @@ test("Profiles.md documents the Manager", () => {
   }
 });
 
+const MANAGER_TOOL_NAMES_IN_ORDER = [
+  "orch_start_run",
+  "orch_next_task",
+  "orch_get_task",
+  "orch_record_decisions",
+  "orch_spawn_role",
+  "orch_transition",
+  "orch_finish",
+];
+
 const BEFORE_MIGRATION: Record<string, { model: string; writes: boolean; tools: string[] }> = {
-  manager: { model: "claude-opus-5-5", writes: false, tools: [...MANAGER_TOOLS] },
+  manager: { model: "claude-opus-5-5", writes: false, tools: MANAGER_TOOL_NAMES_IN_ORDER },
   scout: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
   planner: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
   worker: { model: "claude-sonnet-5-5", writes: true, tools: ["orch_report"] },

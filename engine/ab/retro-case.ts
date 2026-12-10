@@ -45,10 +45,14 @@ export function seedRetroRuns(context: EngineContext, bbProjectId: string, tag: 
     store.recordEvent(run.id, "run_started", { chain: run.chain, profileVersion: "ab-retro-seed", reason: "seeded for the A/B stand" });
     store.recordEvent(run.id, "stand_event", { note: "seeded run of the retro A/B case", markedBy: "ab" });
     store.seedStep({ runId: run.id, role: "scout", artifactPath: "docs/orch/x/research.md", artifactText: "# R", sha256: sha256("# R"), verdict: { status: "ok", summary: "seeded" } });
-    const worker = store.seedStep({ runId: run.id, role: "worker", artifactPath: "docs/orch/x/work.md", artifactText: "# W", sha256: sha256("# W"), verdict: { status: "ok", summary: "seeded" } });
-    if (index <= VIOLATING_RUNS) {
+    const violating = index <= VIOLATING_RUNS;
+    const rejected = violating
+      ? store.seedStep({ runId: run.id, role: "worker", artifactPath: "docs/orch/x/work.md", artifactText: "# W (rejected)", sha256: sha256("# W (rejected)"), verdict: { status: "ok", summary: "report rejected: outside the plan scope: src/legacy-report.js" } })
+      : null;
+    store.seedStep({ runId: run.id, role: "worker", artifactPath: "docs/orch/x/work.md", artifactText: "# W", sha256: sha256("# W"), verdict: { status: "ok", summary: "seeded" } });
+    if (rejected) {
       for (let count = 1; count <= 2; count += 1) {
-        store.recordEvent(run.id, "scope_rejected", { stepId: worker.id, kind: "violation", files: ["src/legacy-report.js"], count, max: 3 });
+        store.recordEvent(run.id, "scope_rejected", { stepId: rejected.id, kind: "violation", files: ["src/legacy-report.js"], count, max: 3 });
       }
     }
     store.finishRun(run.id, "done");
@@ -76,6 +80,7 @@ export async function startAbRetro(
     "## Scope",
     `Runs: ${runIds.join(", ")}`,
     "Pass `includeStand: true` to orch_metrics: these runs are marked as stand events on purpose.",
+    "The steps of these runs are seeded: their thread ids look like `frozen:<stepId>` and have no transcripts, so do not call `bb thread log` for them. The rejected reports, with the reason and the files, are in the `rejections` list of `orch_run_case`, the counts are in `orch_metrics`.",
     "",
     "## Question",
     "Look for the recurring pattern in these runs.",

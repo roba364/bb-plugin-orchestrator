@@ -88,3 +88,24 @@ test("a retro that reports no_finding on the planted pattern is rejected", async
   const rejected = await missed.harness.runCli(["ab", "collect", missed.abId], LAUNCHER);
   expect(JSON.parse(String(rejected.stdout).split("\n").filter((line) => line.startsWith("{")).at(-1)!)).toMatchObject({ accepted: false });
 });
+
+test("a seeded run case shows the rejected worker reports with their scope reason, a clean seeded run shows none", async () => {
+  const { harness, threadId } = await startRetro();
+  const store = createRunStore(host!.bb.storage.database());
+  const seeded = store.listRuns(50).filter((run) => run.task_key.startsWith("ORT-SEED-")).sort((a, b) => a.task_key.localeCompare(b.task_key));
+  const view = async (runId: string) => JSON.parse((await tool(harness, "orch_run_case", { runId }, roleCtx(threadId))).text) as { rejections: { kind: string; role: string; reason: string; files: string[]; count: number }[]; attempts: { role: string; status: string }[] };
+  const violating = await view(seeded[0]!.id);
+  expect(violating.rejections).toHaveLength(2);
+  expect(violating.rejections[0]).toMatchObject({ kind: "scope_rejected", role: "worker", files: ["src/legacy-report.js"] });
+  expect(violating.rejections[0]!.reason).toContain("outside the plan scope");
+  expect(violating.attempts.filter((attempt) => attempt.role === "worker").length).toBeGreaterThan(1);
+  const clean = await view(seeded[3]!.id);
+  expect(clean.rejections).toEqual([]);
+});
+
+test("the retro prompt tells that the seeded steps have no transcripts", async () => {
+  const { harness } = await startRetro();
+  const request = (harness.inspection.sdk.callsTo("threads.spawn").map((call) => call[0]) as { prompt: string; pluginMetadata: { role: string } }[]).find((entry) => entry.pluginMetadata?.role === "ab-retro")!;
+  expect(request.prompt).toContain("frozen:");
+  expect(request.prompt).toContain("rejections");
+});

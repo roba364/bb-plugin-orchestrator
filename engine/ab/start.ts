@@ -8,7 +8,7 @@ import { headOf, sha256 } from "../scope";
 import { spawnRoleThread } from "../spawn-role";
 import { loadProfilesFromSnapshot, type ProfileFiles } from "../profiles/load";
 import type { RoleDef } from "../profiles/schema";
-import { loadStandConfig, type StandConfig } from "./config";
+import { baseProvider, loadStandConfig, type StandConfig } from "./config";
 import { checkFreeze } from "./freeze";
 import { MANAGER_CHAIN, MANAGER_CHAIN_ID, roleChain, roleChainId, standFiles, type ChainSpec } from "./stand";
 import type { AbRole, Candidate, CaseDef } from "./types";
@@ -244,6 +244,7 @@ export async function startAbRole(context: EngineContext, input: StartInput): Pr
       created = await bb.sdk.environments.experimental_create({
         projectId: input.bbProjectId,
         name: `orch/ab-${caseDef.id}-${input.role}-${candidate.id}-r${input.repeat}`,
+        provider: baseProvider(),
         hold: "user",
         wait: true,
       });

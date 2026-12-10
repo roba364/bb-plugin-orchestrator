@@ -184,3 +184,12 @@ test("an unknown candidate is refused", async () => {
   expect(result.exitCode).toBe(1);
   expect(String(result.stderr)).toContain("nope");
 });
+
+test("the role checkout is created from the ab/base branch of the sandbox", async () => {
+  const harness = await stand();
+  const started = await abRun(harness, "worker", "claude-sonnet-5-5-medium");
+  expect(started.exitCode, String(started.stderr)).toBe(0);
+  const calls = harness.inspection.sdk.callsTo("environments.experimental_create").map((call) => call[0] as { provider?: unknown });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.provider).toEqual({ id: "git-worktree", inputs: { branch: { kind: "named", name: "ab/base" }, folders: [] } });
+});

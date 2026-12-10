@@ -44,3 +44,9 @@ export function loadStandConfig(root: string): { ok: true; config: StandConfig }
 export function resultPath(role: string, candidate: string, caseId: string, repeat: number): string {
   return `eval/results/${role}/${candidate}/${caseId}-r${repeat}.json`;
 }
+
+export const BASE_BRANCH = "ab/base";
+
+export function baseProvider(): { id: string; inputs: { branch: { kind: "named"; name: string }; folders: string[] } } {
+  return { id: "git-worktree", inputs: { branch: { kind: "named", name: BASE_BRANCH }, folders: [] } };
+}

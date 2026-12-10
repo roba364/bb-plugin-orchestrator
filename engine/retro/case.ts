@@ -1,6 +1,7 @@
 import { splitFrontmatter } from "../profiles/load";
 import { artifactView } from "../run-view";
 import type { GateRow } from "../store/runs";
+import { parseEvents } from "./types";
 import { ciStatOf, type CiStat } from "./metrics";
 import { computeRunTiming, requestTimes } from "./timing";
 import type { RunBundle } from "./types";
@@ -40,6 +41,7 @@ export type RunCase = {
     artifacts: { stepId: string; role: string; attempt: number; path: string; availability: string }[];
     comments: CaseInput["comments"];
   };
+  rejections: { eventId: number; kind: string; stepId: string | null; role: string | null; reason: string; files: string[]; count: number | null; max: number | null }[];
   timing: Omit<ReturnType<typeof requestTimes>, "gaps"> & { compute: ReturnType<typeof computeRunTiming> };
   outcome: CaseOutcome | null;
   gaps: string[];
@@ -109,6 +111,32 @@ export function buildRunCase(input: CaseInput): RunCase {
       artifact: view ? { path: view.path, availability: view.availability } : null,
     };
   });
+  const roleOf = new Map(bundle.steps.map((step) => [step.id, step.role]));
+  const rejections = parseEvents(bundle.events)
+    .filter((event) => event.kind === "scope_rejected" || event.kind === "report_invalid" || event.kind === "transition_rejected")
+    .map((event) => {
+      const stepId = typeof event.payload.stepId === "string" ? event.payload.stepId : null;
+      const files = Array.isArray(event.payload.files) ? event.payload.files.map(String) : [];
+      const kind = String(event.payload.kind ?? "");
+      const reason =
+        event.kind === "scope_rejected"
+          ? kind === "violation"
+            ? `outside the plan scope: ${files.join(", ")}`
+            : `scope check ${kind}: ${String(event.payload.message ?? "")}`.trim()
+          : event.kind === "report_invalid"
+            ? String(Array.isArray(event.payload.problems) ? event.payload.problems.join("; ") : event.payload.problems ?? "")
+            : `transition from ${String(event.payload.from ?? "?")} refused`;
+      return {
+        eventId: event.id,
+        kind: event.kind,
+        stepId,
+        role: stepId ? roleOf.get(stepId) ?? null : event.kind === "transition_rejected" ? String(event.payload.from ?? "") || null : null,
+        reason,
+        files,
+        count: typeof event.payload.count === "number" ? event.payload.count : null,
+        max: typeof event.payload.max === "number" ? event.payload.max : null,
+      };
+    });
   let outcome: CaseOutcome | null;
   if (bundle.events.some((event) => event.kind === "stand_event")) outcome = "stand_event";
   else if (run.status === "blocked" || run.status === "failed") outcome = "blocked";
@@ -134,6 +162,7 @@ export function buildRunCase(input: CaseInput): RunCase {
         .map((entry) => ({ stepId: entry.stepId, role: entry.role, attempt: entry.attempt, ...entry.artifact! })),
       comments,
     },
+    rejections,
     timing: { ...timingTimes, compute: timing },
     outcome,
     gaps: [...new Set(gaps)],

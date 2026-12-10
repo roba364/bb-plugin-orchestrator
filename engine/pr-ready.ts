@@ -73,18 +73,19 @@ function watcherPending(context: EngineContext, run: RunRow): boolean {
   return last?.role === "watcher" && last.status === "reported";
 }
 
-async function retract(context: EngineContext, run: RunRow, row: ReadyRow, reason: string): Promise<void> {
+async function retract(context: EngineContext, run: RunRow, row: ReadyRow, reason: string): Promise<boolean> {
   const { store } = context;
-  store.deleteReady(run.id);
-  if (row.state !== "notified") return;
-  if (row.item_id) {
+  if (row.state === "notified" && row.item_id) {
     try {
       await context.withdrawNeedsYou(row.item_id);
     } catch (error) {
       store.recordEvent(run.id, "pr_ready_withdraw_failed", { reason: reasonOf(error), itemId: row.item_id });
+      return false;
     }
   }
-  store.recordEvent(run.id, "pr_ready_retracted", { reason, head: row.head });
+  store.deleteReady(run.id);
+  if (row.state === "notified") store.recordEvent(run.id, "pr_ready_retracted", { reason, head: row.head });
+  return true;
 }
 
 export async function retireReady(context: EngineContext, run: RunRow, reason: string): Promise<void> {
@@ -140,7 +141,7 @@ export async function syncReadiness(
   const head = view.headRefOid;
   let row = store.getReady(run.id);
   if (row && row.head !== head) {
-    await retract(context, run, row, "head_changed");
+    if (!(await retract(context, run, row, "head_changed"))) return;
     row = undefined;
   }
   if (readiness.verdict === "not_ready") {

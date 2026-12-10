@@ -171,6 +171,17 @@ test.each([
   expect(await eventsOf(h, runId, "pr_ready_notified")).toEqual([]);
 });
 
+test("a PR with hooks on the merge state is ready after confirmation", async () => {
+  const h = await activate();
+  const { runId } = await watching(h);
+  const before = await needsYouCount(h);
+  gh.pr(readyView({ mergeStateStatus: "HAS_HOOKS" }));
+  await pass(h);
+  await pass(h);
+  expect(await needsYouCount(h)).toBe(before + 1);
+  expect(await eventsOf(h, runId, "pr_ready_notified")).toHaveLength(1);
+});
+
 test("a PR with no reviews required and no checks is ready after confirmation", async () => {
   const h = await activate();
   const { runId } = await watching(h);
@@ -414,4 +425,32 @@ test("a blocked run withdraws the card on the next pass", async () => {
   expect(await needsYouCount(h)).toBe(base + 1);
   expect((await openItems(h)).filter((item) => item.question.includes("ready for your merge"))).toEqual([]);
   expect(await eventsOf(h, runId, "pr_ready_retracted")).toMatchObject([{ reason: "run_left" }]);
+});
+
+test("a failing withdraw is retried on the next pass", async () => {
+  const h = await activate();
+  const { runId } = await watching(h);
+  const before = await needsYouCount(h);
+  await confirmed(h);
+  const db = host!.bb.storage.database();
+  const prepare = db.prepare.bind(db);
+  let failed = false;
+  (db as any).prepare = (sql: string) => {
+    if (!failed && sql.includes("notify = 0")) {
+      failed = true;
+      throw new Error("disk is full");
+    }
+    return prepare(sql);
+  };
+  gh.pr(readyView({ isDraft: true, mergeStateStatus: "DRAFT" }));
+  await pass(h);
+  expect(failed).toBe(true);
+  expect(await needsYouCount(h)).toBe(before + 1);
+  expect(await eventsOf(h, runId, "pr_ready_withdraw_failed")).toMatchObject([{ reason: "disk is full" }]);
+  expect(await eventsOf(h, runId, "pr_ready_retracted")).toEqual([]);
+  await pass(h);
+  expect(await needsYouCount(h)).toBe(before);
+  expect(await eventsOf(h, runId, "pr_ready_retracted")).toHaveLength(1);
+  await pass(h);
+  expect(await eventsOf(h, runId, "pr_ready_retracted")).toHaveLength(1);
 });

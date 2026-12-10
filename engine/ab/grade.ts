@@ -47,7 +47,7 @@ export function scoreRubric(rubric: Rubric, scores: ItemScore[]): { total: numbe
   return { total, passed: total >= rubric.threshold && failedCritical.length === 0, failedCritical };
 }
 
-const MODEL_WORDS = /\b(claude(?:-code)?|opus|sonnet|haiku|codex|luna|gpt-[\w.]+|fast)\b/gi;
+const MODEL_WORDS = /\b(claude(?:-code)?|opus|sonnet|haiku|codex|luna|gpt-[\w.]+)\b/gi;
 
 export function anonymize(text: string, forbidden: string[]): string {
   let result = text;
@@ -92,7 +92,7 @@ export async function startGrade(
   const rubric = parseRubric(readFileSync(rubricFile, "utf8"));
   if (!rubric.ok) return { ok: false, error: `the rubric of ${payload.role} is invalid: ${rubric.error}` };
   const task = readFileSync(join(context.root, "eval/ort/tasks", `${payload.case}.md`), "utf8");
-  const forbidden = [payload.candidate, payload.model, payload.provider, payload.reasoning, payload.service_tier ?? "", payload.task_key];
+  const forbidden = [payload.candidate, payload.model, payload.provider, payload.task_key];
   const gradeId = randomUUID();
   const prompt = [
     rubric.rubric.body,

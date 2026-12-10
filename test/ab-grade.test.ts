@@ -36,7 +36,7 @@ afterEach(() => {
 
 type Spawn = { providerId: string; model: string; reasoningLevel: string; prompt: string; parentThreadId?: string; pluginMetadata: { role: string } };
 
-async function gradedPlanner() {
+async function gradedPlanner(extra = "") {
   state.root = makeStandRoot();
   roots.push(state.root);
   const harness = await activate();
@@ -45,7 +45,7 @@ async function gradedPlanner() {
   const started = await harness.runCli(["ab", "run", "planner", "claude-opus-5-5-medium", "--case", "k1", "--repeat", "1"], LAUNCHER);
   expect(started.exitCode, String(started.stderr)).toBe(0);
   const json = JSON.parse(String(started.stdout).split("\n").filter((line) => line.startsWith("{")).at(-1)!) as { runId: string; threadId: string };
-  writeArtifact("planner", planWith(EXPECTED), "ORT-1");
+  writeArtifact("planner", planWith(EXPECTED) + extra, "ORT-1");
   expect((await tool(harness, "orch_report", { verdict: { status: "ok", summary: "plan for the claude-opus-5-5-medium task" } }, roleCtx(json.threadId))).isError).toBe(false);
   return { harness, runId: json.runId, roleThread: json.threadId };
 }
@@ -135,6 +135,12 @@ test("only the planner and the reviewer are graded", async () => {
   const graded = await harness.runCli(["ab", "grade", json.runId], LAUNCHER);
   expect(graded.exitCode).toBe(1);
   expect(String(graded.stderr)).toContain("only planner and reviewer");
+});
+
+test("anonymizing keeps common words such as high, medium and fast", async () => {
+  const { harness, runId } = await gradedPlanner("\nThis is a high priority, medium risk and fast path change.\n");
+  const { request } = await startGrader(harness, runId);
+  expect(request.prompt).toContain("high priority, medium risk and fast path");
 });
 
 test("the grader gets its tool from the thread metadata, before the grader row is written", async () => {

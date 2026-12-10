@@ -13,6 +13,8 @@ export type ManagerRow = {
   fixed_chain: string | null;
   checkout_env_id: string | null;
   checkout_base_sha: string | null;
+  dirty_sig: string | null;
+  checkout_base_ref: string | null;
   created_at: number;
 };
 
@@ -84,12 +86,13 @@ export function createRunStore(db: EngineDb) {
       fixedChain: string | null;
       checkoutEnvId?: string | null;
       checkoutBaseSha?: string | null;
+      checkoutBaseRef?: string | null;
     } = { epic: false, fixedChain: null },
   ): void {
     db.prepare(
       `INSERT OR REPLACE INTO orch_managers
-         (thread_id, project_id, task_key, epic, fixed_chain, checkout_env_id, checkout_base_sha, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         (thread_id, project_id, task_key, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       threadId,
       projectId,
@@ -98,8 +101,13 @@ export function createRunStore(db: EngineDb) {
       options.fixedChain,
       options.checkoutEnvId ?? null,
       options.checkoutBaseSha ?? null,
+      options.checkoutBaseRef ?? null,
       Date.now(),
     );
+  }
+
+  function setDirtySig(threadId: string, sig: string | null): void {
+    db.prepare("UPDATE orch_managers SET dirty_sig = ? WHERE thread_id = ?").run(sig, threadId);
   }
 
   function getManager(threadId: string): ManagerRow | undefined {
@@ -316,6 +324,7 @@ export function createRunStore(db: EngineDb) {
 
   return {
     createManager,
+    setDirtySig,
     getManager,
     createRun,
     setPlanSha,

@@ -20,6 +20,7 @@ import {
   tool,
   toolNames,
   runCreates,
+  stubRunEnvironment,
   useEngineHarness,
   writeArtifact,
 } from "./support/engine-harness";
@@ -123,13 +124,13 @@ test("start_run fails and leaves no run when the worktree errors", async () => {
   await launch(harness);
   const broken = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "error" };
   harness.sdk.stub("environments.experimental_create", () => broken);
-  harness.sdk.stub("environments.get", () => broken);
+  stubRunEnvironment(harness, () => broken);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toMatchObject([[{ environmentId: "env-1" }]]);
   const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
   harness.sdk.stub("environments.experimental_create", () => environment);
-  harness.sdk.stub("environments.get", () => environment);
+  stubRunEnvironment(harness, () => environment);
   expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(false);
 });
 
@@ -138,7 +139,7 @@ test("start_run reports a worktree cleanup failure instead of swallowing it", as
   await launch(harness);
   const broken = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "error" };
   harness.sdk.stub("environments.experimental_create", () => broken);
-  harness.sdk.stub("environments.get", () => broken);
+  stubRunEnvironment(harness, () => broken);
   harness.sdk.stub("environments.delete", () => {
     throw new Error("delete refused");
   });
@@ -153,7 +154,7 @@ test("start_run fails and cleans up when the worktree is destroyed", async () =>
   await launch(harness);
   const gone = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "destroyed" };
   harness.sdk.stub("environments.experimental_create", () => gone);
-  harness.sdk.stub("environments.get", () => gone);
+  stubRunEnvironment(harness, () => gone);
   const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toHaveLength(1);
@@ -164,9 +165,10 @@ test("start_run gives up and cleans up when the worktree never becomes ready", a
   await launch(harness);
   const pending = { id: "env-1", path: null, branchName: null, hostId: "host-1", status: "provisioning" };
   harness.sdk.stub("environments.experimental_create", () => pending);
-  harness.sdk.stub("environments.get", () => pending);
+  stubRunEnvironment(harness, () => pending);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
   const outcome = tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
+  while (runCreates(harness).length === 0) await new Promise((resolve) => setImmediate(resolve));
   await vi.advanceTimersByTimeAsync(60_000);
   const failed = await outcome;
   expect(failed.isError).toBe(true);

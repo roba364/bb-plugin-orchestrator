@@ -5,6 +5,7 @@ import { z } from "zod";
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
 import { epicChildren, firstUnclosed } from "./epic";
+import { enforceManagerCheckout } from "./checkout";
 import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
@@ -157,6 +158,8 @@ export function registerTools(context: EngineContext): void {
       reason: z.string().trim().min(1),
     }),
     async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const manager = store.getManager(ctx.threadId);
       if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
       if (manager.epic === 1) {
@@ -275,6 +278,8 @@ export function registerTools(context: EngineContext): void {
       "Start the role of the run's current state in a sub-thread inside the task worktree. Manager only.",
     parameters: z.object({ runId: z.string().min(1), role: z.string().min(1) }),
     async execute({ runId, role: roleId }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");
@@ -527,6 +532,8 @@ export function registerTools(context: EngineContext): void {
       reason: z.string().optional(),
     }),
     async execute({ runId, to, reason: why }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");
@@ -581,6 +588,8 @@ export function registerTools(context: EngineContext): void {
       reason: z.string().optional(),
     }),
     async execute({ runId, status, reason: why }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");

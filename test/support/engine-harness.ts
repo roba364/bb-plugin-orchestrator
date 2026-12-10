@@ -71,6 +71,14 @@ export function stubSdk(harness: Harness, firstThread = 1): void {
   });
 }
 
+export function stubRunEnvironment(harness: Harness, run: () => unknown): void {
+  harness.sdk.stub("environments.get", ({ environmentId }: { environmentId: string }) =>
+    environmentId.startsWith("env-orch-manager/")
+      ? { id: environmentId, path: managerDir, branchName: `bb/${environmentId.slice(4)}`, hostId: "host-1", status: "ready" }
+      : run(),
+  );
+}
+
 export function runCreates(harness: Harness): { name: string }[] {
   return harness.inspection.sdk
     .callsTo("environments.experimental_create")

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { enforceManagerCheckout } from "./checkout";
 import { findTask, type EngineContext, type TrackerTask } from "./context";
 import { fail, succeed } from "./tools";
 
@@ -33,6 +34,8 @@ export function registerEpicTools(context: EngineContext): void {
       "Epic Manager only: the first sub-task of the epic that is not closed (done, in_review or canceled), with the id of its active run if any, the number of sub-tasks left and the closed keys. next is null when every sub-task is closed.",
     parameters: z.object({ epicKey: z.string().min(1) }),
     async execute({ epicKey }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const manager = store.getManager(ctx.threadId);
       if (!manager || manager.epic !== 1 || manager.task_key !== epicKey) {
         return fail(`this thread is not the epic Manager of ${epicKey}`);
@@ -57,6 +60,8 @@ export function registerEpicTools(context: EngineContext): void {
       "Manager only: append the answers of the grill to the description of a task (the Manager's own task, the epic or one of its sub-tasks) under '## Decisions (grill)' and comment on it. Call it for the task you are about to start.",
     parameters: z.object({ taskKey: z.string().min(1), decisions: z.string().trim().min(1) }),
     async execute({ taskKey, decisions }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const manager = store.getManager(ctx.threadId);
       if (!manager) return fail("this thread is not a Manager");
       if (taskKey !== manager.task_key) {

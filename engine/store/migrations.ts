@@ -68,6 +68,8 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_managers ADD COLUMN fixed_chain TEXT",
   "ALTER TABLE orch_managers ADD COLUMN checkout_env_id TEXT",
   "ALTER TABLE orch_managers ADD COLUMN checkout_base_sha TEXT",
+  "ALTER TABLE orch_managers ADD COLUMN dirty_sig TEXT",
+  "ALTER TABLE orch_managers ADD COLUMN checkout_base_ref TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

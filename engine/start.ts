@@ -9,6 +9,7 @@ import {
   type EngineContext,
   type TrackerTask,
 } from "./context";
+import { currentRef } from "./checkout";
 import { headOf } from "./scope";
 
 const TASK_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
@@ -171,6 +172,8 @@ export async function runStart(
   }
   const baseSha = await headOf(checkout.path);
   if (!baseSha) return discard("the Manager checkout has no readable HEAD");
+  const baseRef = await currentRef(checkout.path);
+  if (!baseRef) return discard("the Manager checkout has no readable branch");
 
   const prompt = [
     manager.body,
@@ -205,6 +208,7 @@ export async function runStart(
     fixedChain: parsed.chainId,
     checkoutEnvId: checkout.id,
     checkoutBaseSha: baseSha,
+    checkoutBaseRef: baseRef,
   });
   return {
     exitCode: 0,

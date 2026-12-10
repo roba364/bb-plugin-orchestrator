@@ -88,6 +88,10 @@ const runSummarySchema = z.object({
   usage: usageSumSchema,
 });
 
+export type RunViewDto = z.infer<typeof runViewSchema>;
+export type RunSummaryDto = z.infer<typeof runSummarySchema>;
+export type UsageSumDto = z.infer<typeof usageSumSchema>;
+
 const LIST_LIMIT = 100;
 
 export const engineRpcContract = defineRpcContract({

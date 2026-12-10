@@ -19,6 +19,7 @@ import {
   TASK_TITLE,
   tool,
   toolNames,
+  runCreates,
   useEngineHarness,
   writeArtifact,
 } from "./support/engine-harness";
@@ -96,10 +97,10 @@ test("start_run refuses when the tracker project link is gone", async () => {
   await launch(harness);
   const { projects } = (await harness.callRpc("listProjects", {})) as any;
   await harness.callRpc("updateProject", { projectId: projects[0].id, linkedBbProjectId: null });
-  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("linked");
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")).toHaveLength(0);
+  expect(runCreates(harness)).toHaveLength(0);
 });
 
 test("start_run waits for the worktree to be ready and stores its real path and branch", async () => {
@@ -110,7 +111,7 @@ test("start_run waits for the worktree to be ready and stores its real path and 
   let polls = 0;
   harness.sdk.stub("environments.get", () => (++polls < 2 ? pending : ready));
   await launch(harness);
-  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(started.isError).toBe(false);
   const parsed = JSON.parse(started.text);
   expect(parsed.worktree).toMatchObject({ environmentId: "env-1", path: envDir, branchName: BRANCH });
@@ -123,13 +124,13 @@ test("start_run fails and leaves no run when the worktree errors", async () => {
   harness.sdk.stub("environments.experimental_create", () => broken);
   harness.sdk.stub("environments.get", () => broken);
   await launch(harness);
-  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toMatchObject([[{ environmentId: "env-1" }]]);
   const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
   harness.sdk.stub("environments.experimental_create", () => environment);
   harness.sdk.stub("environments.get", () => environment);
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(false);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(false);
 });
 
 test("start_run reports a worktree cleanup failure instead of swallowing it", async () => {
@@ -141,7 +142,7 @@ test("start_run reports a worktree cleanup failure instead of swallowing it", as
     throw new Error("delete refused");
   });
   await launch(harness);
-  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(failed.text).toContain("delete refused");
   expect(failed.text).toContain("env-1");
@@ -153,7 +154,7 @@ test("start_run fails and cleans up when the worktree is destroyed", async () =>
   harness.sdk.stub("environments.experimental_create", () => gone);
   harness.sdk.stub("environments.get", () => gone);
   await launch(harness);
-  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const failed = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(failed.isError).toBe(true);
   expect(harness.inspection.sdk.callsTo("environments.delete")).toHaveLength(1);
 });
@@ -165,7 +166,7 @@ test("start_run gives up and cleans up when the worktree never becomes ready", a
   harness.sdk.stub("environments.get", () => pending);
   await launch(harness);
   vi.useFakeTimers({ toFake: ["setTimeout"] });
-  const outcome = tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const outcome = tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   await vi.advanceTimersByTimeAsync(60_000);
   const failed = await outcome;
   expect(failed.isError).toBe(true);
@@ -186,7 +187,7 @@ test("spawn_role refuses an environment that is not ready", async () => {
 test("start_run creates the worktree and the run", async () => {
   const harness = await activate();
   const { runId } = await startRun(harness);
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")[0]?.[0]).toMatchObject({
+  expect(runCreates(harness)[0]).toMatchObject({
     projectId: LINKED_PROJECT,
     name: "orch/OR-1",
     hold: "user",
@@ -198,7 +199,7 @@ test("start_run creates the worktree and the run", async () => {
     state: "scout",
     status: "active",
     managerThreadId: "thr-1",
-    worktreeEnvironmentId: "env-1",
+    worktreeEnvironmentId: "env-orch/OR-1",
     worktreePath: envDir,
     worktreeBranch: BRANCH,
   });
@@ -214,15 +215,15 @@ test("run keeps the profile version it started with", async () => {
 test("start_run refuses an unknown chain, an unknown task, a foreign thread and a second active run for the task", async () => {
   const harness = await activate();
   await launch(harness);
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "nope" })).isError).toBe(true);
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-77", chain: "research" })).isError).toBe(true);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "nope", reason: "test" })).isError).toBe(true);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-77", chain: "research", reason: "test" })).isError).toBe(true);
   expect(
-    (await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" }, { threadId: "stranger", projectId: LAUNCHER_PROJECT })).isError,
+    (await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" }, { threadId: "stranger", projectId: LAUNCHER_PROJECT })).isError,
   ).toBe(true);
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")).toHaveLength(0);
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(false);
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(true);
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")).toHaveLength(1);
+  expect(runCreates(harness)).toHaveLength(0);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(false);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(true);
+  expect(runCreates(harness)).toHaveLength(1);
 });
 
 test("spawn_role starts scout with role settings under the Manager in the task worktree", async () => {
@@ -237,7 +238,7 @@ test("spawn_role starts scout with role settings under the Manager in the task w
     providerId: scout.providerId,
     model: scout.model,
     reasoningLevel: scout.reasoningLevel,
-    environment: { type: "reuse", environmentId: "env-1" },
+    environment: { type: "reuse", environmentId: "env-orch/OR-1" },
     parentNotifications: "off",
     pluginMetadata: { role: "scout", runId },
   });

@@ -21,6 +21,7 @@ import {
   tool,
   toolNames,
   transition,
+  runCreates,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
@@ -72,11 +73,11 @@ test("broken profiles refuse a new run and name the errors", async () => {
   const harness = await activate();
   await launch(harness);
   edit("profiles/Profiles.md", () => "not frontmatter");
-  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   expect(refused.isError).toBe(true);
   expect(refused.text).toContain("profiles are invalid");
   expect(refused.text).toContain("profiles/Profiles.md");
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")).toHaveLength(0);
+  expect(runCreates(harness)).toHaveLength(0);
   const cli = await harness.runCli(["start", "OR-1"], { threadId: "launcher", projectId: LAUNCHER_PROJECT });
   expect(cli.exitCode).toBe(1);
   expect(cli.stderr).toContain("profiles are invalid");
@@ -99,7 +100,7 @@ test("an in-flight run keeps the profile it started with", async () => {
   commitAll();
   expect((await getRun(harness, runId)).profileVersion).toBe(original.profileVersion);
   const other = await secondTask(harness);
-  const started = await tool(harness, "orch_start_run", { taskKey: "OR-2", chain: "implement" }, other);
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-2", chain: "implement", reason: "test" }, other);
   expect(started.isError).toBe(false);
   const next = JSON.parse(started.text) as { runId: string; profileVersion: string };
   expect(next.profileVersion).not.toBe(original.profileVersion);

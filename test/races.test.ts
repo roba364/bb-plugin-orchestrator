@@ -9,6 +9,7 @@ import {
   startRun,
   tick,
   tool,
+  runCreates,
   useEngineHarness,
 } from "./support/engine-harness";
 
@@ -23,10 +24,10 @@ test("two parallel starts for one task produce one worktree and one run", async 
     await tick();
     return environment();
   });
-  const start = () => tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" });
+  const start = () => tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
   const results = await Promise.all([start(), start()]);
   expect(results.filter((result) => !result.isError)).toHaveLength(1);
-  expect(harness.inspection.sdk.callsTo("environments.experimental_create")).toHaveLength(1);
+  expect(runCreates(harness)).toHaveLength(1);
 });
 
 test("a failed create releases the task so a retry passes", async () => {
@@ -36,9 +37,9 @@ test("a failed create releases the task so a retry passes", async () => {
     await tick();
     throw new Error("no capacity");
   });
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(true);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(true);
   harness.sdk.stub("environments.experimental_create", () => environment());
-  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research" })).isError).toBe(false);
+  expect((await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" })).isError).toBe(false);
 });
 
 test("two parallel spawns of the current role produce one thread and one step", async () => {

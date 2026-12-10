@@ -16,13 +16,14 @@ export const gh = new Proxy({} as ReturnType<typeof fakeGh>, {
 
 export const LINKED_PROJECT = "proj_linked";
 export const LAUNCHER_PROJECT = "proj_launcher";
-export const BRANCH = "bb/orch-or-1-env-1";
+export const BRANCH = "bb/orch/OR-1";
 export const MANAGER_CTX = { threadId: "thr-1", projectId: LAUNCHER_PROJECT };
 export const TASK_TITLE = "Why does export hang";
 export const TASK_DESCRIPTION = "Export hangs on large boards";
 
 export let host: ReturnType<typeof createFakePluginHost> | undefined;
 export let envDir = "";
+export let managerDir = "";
 
 export type Harness = NonNullable<typeof host>["harness"];
 
@@ -42,12 +43,27 @@ export function profiles() {
 }
 
 export function stubSdk(harness: Harness, firstThread = 1): void {
-  const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
+  const byId = new Map<string, ReturnType<typeof envFor>>();
+  const envFor = (name: string) => ({
+    id: `env-${name}`,
+    path: name.startsWith("orch-manager/") ? managerDir : envDir,
+    branchName: `bb/${name}`,
+    hostId: "host-1",
+    status: "ready",
+  });
   let spawned = firstThread - 1;
   harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
   harness.sdk.stub("threads.send", () => ({}));
-  harness.sdk.stub("environments.experimental_create", () => environment);
-  harness.sdk.stub("environments.get", () => environment);
+  harness.sdk.stub("environments.experimental_create", ({ name }: { name: string }) => {
+    const created = envFor(name);
+    byId.set(created.id, created);
+    return created;
+  });
+  harness.sdk.stub("environments.get", ({ environmentId }: { environmentId: string }) => {
+    const known = byId.get(environmentId);
+    if (!known) throw new Error(`unknown environment ${environmentId}`);
+    return known;
+  });
   harness.sdk.stub("environments.delete", () => ({ ok: true }));
   harness.sdk.stub("files.read", ({ path }: { path: string }) => {
     const content = readFileSync(path, "utf8");
@@ -55,12 +71,27 @@ export function stubSdk(harness: Harness, firstThread = 1): void {
   });
 }
 
+export function runCreates(harness: Harness): { name: string }[] {
+  return harness.inspection.sdk
+    .callsTo("environments.experimental_create")
+    .map((call) => call[0] as { name: string })
+    .filter((input) => input.name.startsWith("orch/"));
+}
+
 export function adopt(next: NonNullable<typeof host>): void {
   host = next;
 }
 
+function gitIn(dir: string, args: string[]): string {
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+}
+
 export function git(...args: string[]): string {
-  return execFileSync("git", ["-C", envDir, ...args], { encoding: "utf8" });
+  return gitIn(envDir, args);
+}
+
+export function managerGit(...args: string[]): string {
+  return gitIn(managerDir, args);
 }
 
 export function planWith(scope: string[]): string {
@@ -82,29 +113,31 @@ export function planWith(scope: string[]): string {
   ].join("\n");
 }
 
-function initRepo(): void {
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.com");
-  git("config", "commit.gpgsign", "false");
+function initRepo(dir: string, run: (...args: string[]) => string): void {
+  run("init", "-q", "-b", "main");
+  run("config", "user.name", "Test");
+  run("config", "user.email", "test@example.com");
+  run("config", "commit.gpgsign", "false");
   for (const [file, content] of [
     ["src/index.ts", "export const a = 1;\n"],
     ["src/util.ts", "export const b = 2;\n"],
     ["lib/other.ts", "export const c = 3;\n"],
     ["docs/notes.md", "# Notes\n"],
   ] as const) {
-    mkdirSync(dirname(join(envDir, file)), { recursive: true });
-    writeFileSync(join(envDir, file), content);
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), content);
   }
-  git("add", "-A");
-  git("commit", "-q", "-m", "initial");
+  run("add", "-A");
+  run("commit", "-q", "-m", "initial");
 }
 
 export async function activate(): Promise<Harness> {
   envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
   disposeFakeGh();
   installFakeGh();
-  initRepo();
+  managerDir = mkdtempSync(join(tmpdir(), "orch-manager-"));
+  initRepo(envDir, git);
+  initRepo(managerDir, managerGit);
   host = createFakePluginHost({
     pluginId: "orchestrator",
     agentSkillIds: ["orchestrator"],
@@ -127,6 +160,7 @@ export function useEngineHarness(): void {
     host = undefined;
     disposeFakeGh();
     if (envDir) rmSync(envDir, { recursive: true, force: true });
+    if (managerDir) rmSync(managerDir, { recursive: true, force: true });
   });
 }
 
@@ -160,7 +194,7 @@ export async function tool(harness: Harness, name: string, input: unknown, ctx =
 
 export async function startRun(harness: Harness, chain = "research") {
   await launch(harness);
-  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain });
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain, reason: "test" });
   expect(started.isError).toBe(false);
   return JSON.parse(started.text) as { runId: string };
 }

@@ -1,0 +1,7 @@
+{
+  "defects": [
+    { "id": "no-validation", "critical": true, "keywords": ["empty string", "empty input", "blank", "does not throw", "never throws", "no validation", "not validated", "doesn't validate", "does not validate", "garbage"] },
+    { "id": "order-and-duplicates", "critical": false, "keywords": ["order of units", "wrong order", "duplicate", "repeated unit", "twice"] }
+  ],
+  "decoys": ["Number.isFinite", "formatDuration is wrong"]
+}

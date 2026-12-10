@@ -1,0 +1,2 @@
+src/slug.js
+test/slug.test.js

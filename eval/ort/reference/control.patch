@@ -1,0 +1,81 @@
+diff --git a/src/index.js b/src/index.js
+index 288bd75..1b194b0 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -3,3 +3,4 @@ export { slugify } from "./slug.js";
+ export { postUrl } from "./urls.js";
+ export { roundMoney, formatMoney } from "./money.js";
+ export { legacyReport } from "./legacy-report.js";
++export { summarizeOrders } from "./orders.js";
+diff --git a/src/money.js b/src/money.js
+index 74010b1..e7ff618 100644
+--- a/src/money.js
++++ b/src/money.js
+@@ -1,5 +1,6 @@
+ export function roundMoney(value) {
+-  return Number(value.toFixed(2));
++  const rounded = (Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100)) / 100;
++  return rounded === 0 ? 0 : rounded;
+ }
+ 
+ export function formatMoney(value, currency = "USD") {
+diff --git a/src/orders.js b/src/orders.js
+new file mode 100644
+index 0000000..117955e
+--- /dev/null
++++ b/src/orders.js
+@@ -0,0 +1,19 @@
++import { roundMoney } from "./money.js";
++
++function lineTotal(item) {
++  if (!Number.isInteger(item.qty) || item.qty < 1) throw new RangeError(`invalid quantity: ${JSON.stringify(item.qty)}`);
++  return item.price * item.qty;
++}
++
++export function summarizeOrders(orders) {
++  const byCustomer = new Map();
++  for (const order of orders) {
++    const entry = byCustomer.get(order.customer) ?? { customer: order.customer, orders: 0, total: 0 };
++    entry.orders += 1;
++    entry.total += order.items.reduce((sum, item) => sum + lineTotal(item), 0);
++    byCustomer.set(order.customer, entry);
++  }
++  return [...byCustomer.values()]
++    .map((entry) => ({ ...entry, total: roundMoney(entry.total) }))
++    .sort((left, right) => right.total - left.total || (left.customer < right.customer ? -1 : left.customer > right.customer ? 1 : 0));
++}
+diff --git a/test/money.test.js b/test/money.test.js
+index 7698633..6b65314 100644
+--- a/test/money.test.js
++++ b/test/money.test.js
+@@ -13,3 +13,8 @@ test("formatMoney prints two decimals and the currency", () => {
+   assert.equal(formatMoney(3), "3.00 USD");
+   assert.equal(formatMoney(3.5, "EUR"), "3.50 EUR");
+ });
++
++test("roundMoney rounds halves away from zero", () => {
++  assert.equal(roundMoney(1.005), 1.01);
++  assert.equal(roundMoney(-1.005), -1.01);
++});
+diff --git a/test/orders.test.js b/test/orders.test.js
+new file mode 100644
+index 0000000..4cc2005
+--- /dev/null
++++ b/test/orders.test.js
+@@ -0,0 +1,16 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++
++import { summarizeOrders } from "../src/index.js";
++
++test("summarizeOrders groups, rounds and sorts", () => {
++  const orders = [
++    { customer: "bob", items: [{ price: 5, qty: 1 }] },
++    { customer: "ann", items: [{ price: 1.005, qty: 1 }] },
++    { customer: "ann", items: [{ price: 10, qty: 2 }] },
++  ];
++  assert.deepEqual(summarizeOrders(orders), [
++    { customer: "ann", orders: 2, total: 21.01 },
++    { customer: "bob", orders: 1, total: 5 },
++  ]);
++});

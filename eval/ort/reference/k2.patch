@@ -1,0 +1,27 @@
+diff --git a/src/slug.js b/src/slug.js
+index 7805174..f7a0642 100644
+--- a/src/slug.js
++++ b/src/slug.js
+@@ -1,3 +1,8 @@
+ export function slugify(text) {
+-  return String(text).toLowerCase().replace(/[^a-z0-9]+/g, "-");
++  return String(text)
++    .normalize("NFKD")
++    .replace(/[\u0300-\u036f]/g, "")
++    .toLowerCase()
++    .replace(/[^a-z0-9]+/g, "-")
++    .replace(/^-+|-+$/g, "");
+ }
+diff --git a/test/slug.test.js b/test/slug.test.js
+index 82c3269..fb6288c 100644
+--- a/test/slug.test.js
++++ b/test/slug.test.js
+@@ -11,3 +11,8 @@ test("slugify lowers and joins words", () => {
+ test("postUrl uses the slug", () => {
+   assert.equal(postUrl("Hello World"), "/posts/hello-world");
+ });
++
++test("slugify strips diacritics and trims separators", () => {
++  assert.equal(slugify("Crème brûlée -- Day 2"), "creme-brulee-day-2");
++  assert.equal(slugify("  Hello, World!  "), "hello-world");
++});

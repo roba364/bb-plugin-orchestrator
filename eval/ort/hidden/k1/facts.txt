@@ -1,0 +1,4 @@
+formatDuration is the existing inverse in src/duration.js
+m and ms are different units
+units must be in descending order
+the error is a RangeError starting with invalid duration

@@ -1,0 +1,26 @@
+diff --git a/src/duration.js b/src/duration.js
+index 2fe4e51..582b2dd 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -18,3 +18,11 @@ export function formatDuration(ms) {
+   }
+   return parts.join(" ");
+ }
++
++const FACTORS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000, ms: 1 };
++
++export function parseDuration(text) {
++  let total = 0;
++  for (const part of String(text).matchAll(/(\d+)\s*(ms|d|h|m|s)/g)) total += Number(part[1]) * FACTORS[part[2]];
++  return total;
++}
+diff --git a/src/index.js b/src/index.js
+index 288bd75..52ae031 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,4 +1,4 @@
+-export { formatDuration } from "./duration.js";
++export { formatDuration, parseDuration } from "./duration.js";
+ export { slugify } from "./slug.js";
+ export { postUrl } from "./urls.js";
+ export { roundMoney, formatMoney } from "./money.js";

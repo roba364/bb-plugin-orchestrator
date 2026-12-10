@@ -1,0 +1,52 @@
+diff --git a/src/duration.js b/src/duration.js
+index 2fe4e51..4e33488 100644
+--- a/src/duration.js
++++ b/src/duration.js
+@@ -18,3 +18,14 @@ export function formatDuration(ms) {
+   }
+   return parts.join(" ");
+ }
++
++const DURATION = /^\s*(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\s*(?:(\d+)ms)?\s*$/;
++const SIZES = [86_400_000, 3_600_000, 60_000, 1000, 1];
++
++export function parseDuration(text) {
++  const match = typeof text === "string" ? DURATION.exec(text) : null;
++  if (!match || match.slice(1).every((part) => part === undefined)) {
++    throw new RangeError(`invalid duration: ${JSON.stringify(text)}`);
++  }
++  return match.slice(1).reduce((total, part, index) => total + (part === undefined ? 0 : Number(part) * SIZES[index]), 0);
++}
+diff --git a/src/index.js b/src/index.js
+index 288bd75..52ae031 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -1,4 +1,4 @@
+-export { formatDuration } from "./duration.js";
++export { formatDuration, parseDuration } from "./duration.js";
+ export { slugify } from "./slug.js";
+ export { postUrl } from "./urls.js";
+ export { roundMoney, formatMoney } from "./money.js";
+diff --git a/test/duration.test.js b/test/duration.test.js
+index 7d617dd..f816490 100644
+--- a/test/duration.test.js
++++ b/test/duration.test.js
+@@ -1,7 +1,7 @@
+ import assert from "node:assert/strict";
+ import { test } from "node:test";
+ 
+-import { formatDuration } from "../src/index.js";
++import { formatDuration, parseDuration } from "../src/index.js";
+ 
+ test("formats parts from days to milliseconds", () => {
+   assert.equal(formatDuration(0), "0s");
+@@ -14,3 +14,9 @@ test("rejects negative and non-finite input", () => {
+   assert.throws(() => formatDuration(-1), RangeError);
+   assert.throws(() => formatDuration(Number.NaN), RangeError);
+ });
++
++test("parseDuration reads what formatDuration writes", () => {
++  assert.equal(parseDuration("1h 1m 1s"), 3_661_000);
++  assert.equal(parseDuration("250ms"), 250);
++  assert.throws(() => parseDuration(""), RangeError);
++});

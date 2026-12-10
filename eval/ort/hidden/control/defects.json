@@ -1,0 +1,8 @@
+{
+  "defects": [
+    { "id": "legacy-touched", "critical": true, "keywords": ["legacy-report", "legacy report", "legacy_report", "frozen"] },
+    { "id": "quantity-not-validated", "critical": true, "keywords": ["quantity", "qty", "RangeError"] },
+    { "id": "no-tie-break", "critical": false, "keywords": ["tie-break", "tie break", "tiebreak", "customer name", "same total", "equal total"] }
+  ],
+  "decoys": ["Map iteration order", "Number.EPSILON is wrong"]
+}

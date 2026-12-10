@@ -42,6 +42,23 @@ export type RunRow = {
   finished_at: number | null;
   recovery_count: number;
   attention_json: string | null;
+  fix_pushes: number;
+  pushed_head: string | null;
+  pr_text_sha: string | null;
+};
+
+export type GateState = "running" | "green" | "red" | "lost";
+
+export type GateRow = {
+  id: string;
+  run_id: string;
+  head: string;
+  command: string;
+  state: GateState;
+  exit_code: number | null;
+  tail: string | null;
+  started_at: number;
+  ended_at: number | null;
 };
 
 export type SpawnState = "pending" | "bound" | "lost" | "conflict";
@@ -331,15 +348,84 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     artifact: { text: string; sha256: string };
     planSha?: string;
     prUrl?: string;
+    pushedHead?: string;
     status: string;
   }): boolean {
     return db.transaction(() => {
       if (!finishStep(input.stepId, input.verdict, input.artifactPath, input.artifact)) return false;
       if (input.planSha) setPlanSha(input.runId, input.planSha);
-      if (input.prUrl) setPrUrl(input.runId, input.prUrl);
+      if (input.prUrl) {
+        if (input.pushedHead) {
+          const before = getRun(input.runId);
+          const counts = before?.pr_url != null && before.pushed_head !== input.pushedHead;
+          db.prepare("UPDATE orch_runs SET pushed_head = ?, fix_pushes = fix_pushes + ? WHERE id = ?").run(
+            input.pushedHead,
+            counts ? 1 : 0,
+            input.runId,
+          );
+        }
+        setPrUrl(input.runId, input.prUrl);
+      }
       recordEvent(input.runId, "step_reported", { stepId: input.stepId, status: input.status });
       return true;
     })();
+  }
+
+  function startGate(input: { id: string; runId: string; head: string; command: string }): boolean {
+    try {
+      db.prepare(
+        "INSERT INTO orch_gates (id, run_id, head, command, state, started_at) VALUES (?, ?, ?, ?, 'running', ?)",
+      ).run(input.id, input.runId, input.head, input.command, Date.now());
+      return true;
+    } catch (error) {
+      if ((error as { code?: string }).code?.startsWith("SQLITE_CONSTRAINT")) return false;
+      throw error;
+    }
+  }
+
+  function finishGate(id: string, state: "green" | "red", exitCode: number | null, tail: string): boolean {
+    return (
+      db
+        .prepare(
+          "UPDATE orch_gates SET state = ?, exit_code = ?, tail = ?, ended_at = ? WHERE id = ? AND state = 'running'",
+        )
+        .run(state, exitCode, tail, Date.now(), id).changes === 1
+    );
+  }
+
+  function getGate(id: string): GateRow | undefined {
+    return db.prepare("SELECT * FROM orch_gates WHERE id = ?").get(id) as GateRow | undefined;
+  }
+
+  function latestGate(runId: string): GateRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_gates WHERE run_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+      .get(runId) as GateRow | undefined;
+  }
+
+  function gateFor(runId: string, head: string, command: string): GateRow | undefined {
+    return db
+      .prepare(
+        `SELECT * FROM orch_gates WHERE run_id = ? AND head = ? AND command = ? AND state = 'green'
+         ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(runId, head, command) as GateRow | undefined;
+  }
+
+  function runningGate(runId: string): GateRow | undefined {
+    return db.prepare("SELECT * FROM orch_gates WHERE run_id = ? AND state = 'running'").get(runId) as
+      | GateRow
+      | undefined;
+  }
+
+  function markLostGates(): number {
+    return db
+      .prepare("UPDATE orch_gates SET state = 'lost', ended_at = ? WHERE state = 'running'")
+      .run(Date.now()).changes;
+  }
+
+  function setPrTextSha(runId: string, sha: string): void {
+    db.prepare("UPDATE orch_runs SET pr_text_sha = ? WHERE id = ?").run(sha, runId);
   }
 
   function listUndeliveredHandoffs(): StepRow[] {
@@ -654,6 +740,14 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     finishStep,
     getStep,
     acceptReport,
+    startGate,
+    finishGate,
+    getGate,
+    latestGate,
+    gateFor,
+    runningGate,
+    markLostGates,
+    setPrTextSha,
     listUndeliveredHandoffs,
     claimHandoffAttempt,
     markHandoffDelivered,

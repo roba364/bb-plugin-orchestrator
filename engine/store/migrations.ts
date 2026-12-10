@@ -109,6 +109,21 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_runs ADD COLUMN task_id TEXT",
   "ALTER TABLE orch_managers ADD COLUMN task_id TEXT",
   "CREATE UNIQUE INDEX IF NOT EXISTS orch_runs_one_active_per_task ON orch_runs (task_id) WHERE status = 'active' AND task_id IS NOT NULL",
+  `CREATE TABLE IF NOT EXISTS orch_gates (
+     id TEXT PRIMARY KEY,
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     head TEXT NOT NULL,
+     command TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('running', 'green', 'red', 'lost')),
+     exit_code INTEGER,
+     tail TEXT,
+     started_at INTEGER NOT NULL,
+     ended_at INTEGER
+   )`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS orch_gates_one_running ON orch_gates (run_id) WHERE state = 'running'",
+  "ALTER TABLE orch_runs ADD COLUMN fix_pushes INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE orch_runs ADD COLUMN pushed_head TEXT",
+  "ALTER TABLE orch_runs ADD COLUMN pr_text_sha TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

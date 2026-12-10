@@ -6,8 +6,7 @@ import type { engineRpcContract } from "../../engine/rpc";
 import type { ProfilesView } from "../../engine/profiles/view";
 import { MermaidDiagram } from "./MermaidDiagram";
 
-type View = ProfilesView;
-type Loaded = Extract<View, { ok: true }>;
+type Loaded = Extract<ProfilesView, { ok: true }>;
 type Role = Loaded["roles"][number];
 type Chain = Loaded["chains"][number];
 
@@ -70,12 +69,12 @@ function ChainCard({ chain }: { chain: Chain }) {
 
 export function ProfilesPanel() {
   const rpc = useRpc<typeof engineRpcContract>();
-  const [view, setView] = React.useState<View | null>(null);
+  const [view, setView] = React.useState<ProfilesView | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(async () => {
     try {
-      setView((await rpc.call("orchGetProfiles", null)) as View);
+      setView(await rpc.call("orchGetProfiles", null));
       setFailure(null);
     } catch (error) {
       setFailure(String(error));

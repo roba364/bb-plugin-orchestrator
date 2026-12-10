@@ -1,11 +1,13 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-import type { EngineContext } from "./context";
+import { profilesOf, type EngineContext } from "./context";
+import { profilesView, profilesViewSchema } from "./profiles/view";
 
 const json = z.json();
 
 export const engineRpcContract = defineRpcContract({
+  orchGetProfiles: { input: z.null(), output: profilesViewSchema },
   orchGetRun: {
     input: z.object({ runId: z.string().min(1) }).strict(),
     output: z
@@ -45,8 +47,10 @@ export const engineRpcContract = defineRpcContract({
   },
 });
 
-export function registerRpc({ bb, store }: EngineContext): void {
+export function registerRpc(context: EngineContext): void {
+  const { bb, store } = context;
   bb.rpc.register(engineRpcContract, {
+    orchGetProfiles: () => profilesView(profilesOf(context)),
     orchGetRun({ runId }) {
       const run = store.getRun(runId);
       if (!run) return null;

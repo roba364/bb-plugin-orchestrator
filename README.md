@@ -232,6 +232,17 @@ new migrations at the end of the list.
 - `tracker/` — the forked task tracker (server, CLI, UI) and its vendored shared UI.
 - `test/` — plugin activation, board and tracker behavior through the SDK testing host.
 
+## Profiles tab
+
+The **Profiles** panel (`/plugins/orchestrator/profiles`) is read-only. It shows
+every role (provider, model, reasoning, skills, writes, verdict, body), and every
+chain with its transitions, `when` conditions, rework limit and a Mermaid diagram
+where rework edges are dashed. All of it comes from the `orchGetProfiles` RPC,
+which reads the current files through the same loader the engine uses. While the
+files are broken the tab shows the load errors, new runs are refused, and runs in
+flight continue on the profile version they started with. The tab refreshes on
+open and with the Refresh button.
+
 ## Tracker
 
 The plugin carries its own task and epic tracker, forked from the official BB

@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({ root: "" }));
 vi.mock("../engine/profiles/root", () => ({ pluginRoot: () => state.root }));
 
 import { loadProfilesFromSnapshot } from "../engine/profiles/load";
+import { decide } from "../engine/transitions";
 import {
   activate,
   getRun,
@@ -135,4 +136,102 @@ test("a profile snapshot without long_lived reads as not long lived", () => {
   const old = loadProfilesFromSnapshot({ profiles: loaded.files.profiles, roles }, loaded.version);
   if (!old.ok) throw new Error(old.errors.join("\n"));
   expect([...old.roles.values()].map((role) => role.longLived)).toEqual(new Array(old.roles.size).fill(false));
+});
+
+type ProfilesReply = {
+  ok: boolean;
+  errors?: string[];
+  version?: string;
+  roles?: { id: string; model: string; chains: string[] }[];
+  chains?: {
+    id: string;
+    maxRework: number;
+    transitions: { from: string; to: string; when: string | null; rework: boolean }[];
+  }[];
+};
+
+async function profilesReply(harness: Harness): Promise<ProfilesReply> {
+  return (await harness.callRpc("orchGetProfiles", null)) as ProfilesReply;
+}
+
+test("the profiles RPC agrees with the engine on transitions", async () => {
+  makeRoot();
+  const harness = await activate();
+  const reply = await profilesReply(harness);
+  expect(reply.ok).toBe(true);
+  const loaded = profiles();
+  if (!loaded.ok) throw new Error("profiles");
+  expect(reply.chains!.map((chain) => chain.id)).toEqual([...loaded.chains.keys()]);
+  for (const view of reply.chains!) {
+    const chain = loaded.chains.get(view.id)!;
+    expect(view.maxRework).toBe(chain.maxRework);
+    expect(view.maxRework).toBe(3);
+    for (const edge of view.transitions) {
+      const decision = decide(chain, edge.from, edge.to, edge.when ?? null);
+      expect(decision.ok, `${view.id} ${edge.from}>${edge.to}`).toBe(true);
+      if (decision.ok) expect(decision.rework).toBe(edge.rework);
+      if (edge.when !== null) {
+        const other = decide(chain, edge.from, edge.to, `not-${edge.when}`);
+        expect(other).toMatchObject({ ok: false, reason: "condition_not_met", required: edge.when });
+      }
+    }
+  }
+  const implement = reply.chains!.find((chain) => chain.id === "implement")!;
+  expect(implement.transitions).toContainEqual({ from: "shipper", to: "watcher", when: "ok", rework: false });
+  expect(implement.transitions).toContainEqual({ from: "watcher", to: "worker", when: "fix", rework: true });
+  const ids = reply.roles!.map((role) => role.id);
+  expect(ids).toEqual([...ids].sort());
+  expect(reply.roles!.find((role) => role.id === "worker")!.chains).toContain("implement");
+});
+
+test("the profiles RPC and orch_start_run report the same errors for broken files", async () => {
+  makeRoot();
+  const harness = await activate();
+  await launch(harness);
+  edit("profiles/Profiles.md", () => "not frontmatter");
+  const reply = await profilesReply(harness);
+  expect(reply.ok).toBe(false);
+  expect(reply.errors!.join("\n")).toContain("profiles/Profiles.md");
+  const refused = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "research", reason: "test" });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("profiles are invalid");
+  for (const line of reply.errors!) expect(refused.text).toContain(line);
+  expect(runCreates(harness)).toHaveLength(0);
+  const cli = await harness.runCli(["start", "OR-1"], { threadId: "launcher", projectId: LAUNCHER_PROJECT });
+  expect(cli.exitCode).toBe(1);
+});
+
+test("a broken role file gives errors and no roles", async () => {
+  makeRoot();
+  const harness = await activate();
+  edit("roles/scout.md", () => "broken");
+  const reply = await profilesReply(harness);
+  expect(reply.ok).toBe(false);
+  expect(reply.errors!.join("\n")).toContain("roles/scout.md");
+  expect(reply.roles).toBeUndefined();
+  expect(reply.chains).toBeUndefined();
+});
+
+test("the profiles RPC shows the errors of the current files while an in-flight run continues", async () => {
+  makeRoot();
+  const harness = await activate();
+  const { runId } = await startRun(harness, "implement");
+  const original = await getRun(harness, runId);
+  const scoutModel = readFileSync(join(state.root, "roles/scout.md"), "utf8").match(/^model: (\S+)/m)![1];
+  const profilesFile = readFileSync(join(state.root, "profiles/Profiles.md"), "utf8");
+  edit("profiles/Profiles.md", () => "not frontmatter");
+  const broken = await profilesReply(harness);
+  expect(broken.ok).toBe(false);
+  expect(broken.errors!.length).toBeGreaterThan(0);
+  const scoutThread = await spawnRole(harness, runId, "scout");
+  expect((await reportRole(harness, scoutThread, "scout")).isError).toBe(false);
+  expect((await transition(harness, runId, "planner")).isError).toBe(false);
+  expect((await getRun(harness, runId)).profileVersion).toBe(original.profileVersion);
+  edit("profiles/Profiles.md", () => profilesFile);
+  edit("roles/scout.md", (text) => text.replace(/^model: \S+.*$/m, "model: edited-model"));
+  const fixed = await profilesReply(harness);
+  expect(fixed.ok).toBe(true);
+  expect(fixed.roles!.find((role) => role.id === "scout")!.model).toBe("edited-model");
+  const spawn = harness.inspection.sdk.callsTo("threads.spawn")[1]?.[0] as { model: string };
+  expect(spawn.model).toBe(scoutModel);
 });

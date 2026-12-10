@@ -1,11 +1,14 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-import { findTask, profilesOf, type EngineContext } from "./context";
+import { findTask, profilesOf, profilesOfRun, type EngineContext } from "./context";
 import { profilesView, profilesViewSchema } from "./profiles/view";
 import { artifactView, historyOf, type ArtifactAvailability } from "./run-view";
+import { sumUsage } from "./usage";
 
 const json = z.json();
+
+const nullableCount = z.number().nullable();
 
 const availabilitySchema = z.enum(["stored", "path_only", "overwritten"]);
 
@@ -30,6 +33,13 @@ export const engineRpcContract = defineRpcContract({
         mergedAt: z.number().nullable(),
         createdAt: z.number(),
         finishedAt: z.number().nullable(),
+        usage: z.object({
+          inputTokens: nullableCount,
+          outputTokens: nullableCount,
+          cachedInputTokens: nullableCount,
+          knownSteps: z.number(),
+          unknownSteps: z.number(),
+        }),
         history: z.object({ limited: z.boolean(), note: z.string().nullable() }),
         steps: z.array(
           z.object({
@@ -47,6 +57,17 @@ export const engineRpcContract = defineRpcContract({
                 bytes: z.number().nullable(),
                 availability: availabilitySchema,
               })
+              .nullable(),
+            usage: z
+              .object({
+                inputTokens: z.number(),
+                outputTokens: z.number(),
+                cachedInputTokens: z.number(),
+                readAt: z.number(),
+              })
+              .nullable(),
+            settings: z
+              .object({ provider: z.string(), model: z.string(), reasoning: z.string() })
               .nullable(),
             startedAt: z.number(),
             endedAt: z.number().nullable(),
@@ -80,6 +101,7 @@ export function registerRpc(context: EngineContext): void {
       const run = store.getRun(runId);
       if (!run) return null;
       const steps = store.listSteps(run.id);
+      const profiles = profilesOfRun(run);
       const taskTitle = await findTask(context, run.task_key)
         .then((task) => task?.title ?? null)
         .catch(() => null);
@@ -99,6 +121,7 @@ export function registerRpc(context: EngineContext): void {
         mergedAt: run.merged_at,
         createdAt: run.created_at,
         finishedAt: run.finished_at,
+        usage: sumUsage(steps),
         history: historyOf(steps),
         steps: steps.map((step) => ({
           id: step.id,
@@ -109,6 +132,21 @@ export function registerRpc(context: EngineContext): void {
           verdict: step.verdict_json === null ? null : JSON.parse(step.verdict_json),
           artifactPath: step.artifact_path,
           artifact: artifactView(step, steps),
+          usage:
+            step.input_tokens === null || step.output_tokens === null || step.cached_input_tokens === null || step.usage_at === null
+              ? null
+              : {
+                  inputTokens: step.input_tokens,
+                  outputTokens: step.output_tokens,
+                  cachedInputTokens: step.cached_input_tokens,
+                  readAt: step.usage_at,
+                },
+          settings: profiles.ok
+            ? ((role) =>
+                role ? { provider: role.providerId, model: role.model, reasoning: role.reasoningLevel } : null)(
+                profiles.roles.get(step.role),
+              )
+            : null,
           startedAt: step.started_at,
           endedAt: step.ended_at,
         })),

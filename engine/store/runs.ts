@@ -256,6 +256,38 @@ export function createRunStore(db: EngineDb) {
       .get(threadId) as StepRow | undefined;
   }
 
+  function setStepUsage(
+    stepId: string,
+    usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
+  ): boolean {
+    return (
+      db
+        .prepare(
+          `UPDATE orch_steps SET input_tokens = ?, output_tokens = ?, cached_input_tokens = ?, usage_at = ?
+           WHERE id = ? AND (input_tokens IS NOT ? OR output_tokens IS NOT ? OR cached_input_tokens IS NOT ?)`,
+        )
+        .run(
+          usage.inputTokens,
+          usage.outputTokens,
+          usage.cachedInputTokens,
+          Date.now(),
+          stepId,
+          usage.inputTokens,
+          usage.outputTokens,
+          usage.cachedInputTokens,
+        ).changes === 1
+    );
+  }
+
+  function listStepsWithoutUsage(limit: number): StepRow[] {
+    return db
+      .prepare(
+        `SELECT s.* FROM orch_steps s WHERE s.usage_at IS NULL AND s.status != 'running'
+         ORDER BY s.started_at DESC, s.rowid DESC LIMIT ?`,
+      )
+      .all(limit) as StepRow[];
+  }
+
   function listRunningSteps(): StepRow[] {
     return db
       .prepare(
@@ -364,6 +396,8 @@ export function createRunStore(db: EngineDb) {
     runningStep,
     failStep,
     stepByThread,
+    setStepUsage,
+    listStepsWithoutUsage,
     listRunningSteps,
     moveRun,
     blockRun,

@@ -14,7 +14,16 @@ export const profilesViewSchema = z.discriminatedUnion("ok", [
         provider: z.string(),
         model: z.string(),
         reasoning: z.string(),
+        serviceTier: z.string().nullable(),
         skills: z.array(z.string()),
+        tools: z.array(z.string()),
+        selection: z.object({
+          status: z.string(),
+          results: z.string().nullable(),
+          freezeCommit: z.string().nullable(),
+          runs: z.number().nullable(),
+        }),
+        parent: z.string().nullable(),
         writes: z.boolean(),
         longLived: z.boolean(),
         artifact: z.string().nullable(),
@@ -60,7 +69,19 @@ export function profilesView(result: LoadResult): ProfilesView {
         provider: role.providerId,
         model: role.model,
         reasoning: role.reasoningLevel,
+        serviceTier: role.serviceTier,
         skills: role.skills,
+        tools: role.tools,
+        selection:
+          role.selection.status === "pending"
+            ? { status: "pending", results: null, freezeCommit: null, runs: null }
+            : {
+                status: role.selection.status,
+                results: role.selection.results,
+                freezeCommit: role.selection.freeze_commit,
+                runs: role.selection.runs,
+              },
+        parent: role.parent,
         writes: role.writes,
         longLived: role.longLived,
         artifact: role.artifact,

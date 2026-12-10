@@ -88,7 +88,9 @@ const runViewSchema = z.object({
           readAt: z.number(),
         })
         .nullable(),
-      settings: z.object({ provider: z.string(), model: z.string(), reasoning: z.string() }).nullable(),
+      settings: z
+        .object({ provider: z.string(), model: z.string(), reasoning: z.string(), serviceTier: z.string().nullable() })
+        .nullable(),
       rework: z.object({ loop: z.string(), reason: z.string() }).nullable(),
       startedAt: z.number(),
       endedAt: z.number().nullable(),

@@ -1,9 +1,4 @@
 ---
-provider: fixture-provider
-model: fixture-model
-reasoning: low
-skills: [fixture-skill]
-writes: false
 artifact: research.md
 verdict:
   status: [ok, not_reproducible]

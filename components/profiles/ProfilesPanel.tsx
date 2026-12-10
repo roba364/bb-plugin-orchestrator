@@ -18,6 +18,23 @@ function RoleCard({ role }: { role: Role }) {
         {role.provider} · {role.model} · {role.reasoning}
       </p>
       <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-xs">
+        <dt className="text-muted-foreground">service tier</dt>
+        <dd>{role.serviceTier ?? "default"}</dd>
+        <dt className="text-muted-foreground">tools</dt>
+        <dd>{role.tools.length === 0 ? "none" : role.tools.join(", ")}</dd>
+        <dt className="text-muted-foreground">selection</dt>
+        <dd>
+          {role.selection.status}
+          {role.selection.results !== null && (
+            <>
+              {" · "}
+              <a href={role.selection.results} className="underline">
+                {role.selection.results}
+              </a>
+            </>
+          )}
+          {role.selection.runs !== null && ` · ${role.selection.runs} runs`}
+        </dd>
         <dt className="text-muted-foreground">skills</dt>
         <dd>{role.skills.length === 0 ? "none" : role.skills.join(", ")}</dd>
         <dt className="text-muted-foreground">writes</dt>

@@ -170,7 +170,9 @@ export function buildRunView({ run, steps, events, reworks, profiles, gate = nul
         artifactPath: step.artifact_path,
         artifact: artifactView(step, steps),
         usage: stepUsage(step),
-        settings: role ? { provider: role.providerId, model: role.model, reasoning: role.reasoningLevel } : null,
+        settings: role
+          ? { provider: role.providerId, model: role.model, reasoning: role.reasoningLevel, serviceTier: role.serviceTier }
+          : null,
         rework: reasons.get(step.id) ?? null,
         startedAt: step.started_at,
         endedAt: step.ended_at,

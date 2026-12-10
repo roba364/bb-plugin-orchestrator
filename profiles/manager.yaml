@@ -1,0 +1,15 @@
+provider: claude-code
+model: claude-opus-5-5
+reasoning: medium
+skills: []
+tools:
+  - orch_start_run
+  - orch_next_task
+  - orch_get_task
+  - orch_record_decisions
+  - orch_spawn_role
+  - orch_transition
+  - orch_finish
+writes: false
+selection:
+  status: pending

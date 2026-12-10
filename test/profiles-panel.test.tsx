@@ -64,6 +64,38 @@ test("the panel lists roles with their settings and body", async () => {
   expect(slot.container.textContent).toContain(`version ${view.version.slice(0, 7)}`);
 });
 
+test("the panel shows the service tier, the tools and the selection with its results", async () => {
+  const view = shippedView();
+  if (!view.ok) throw new Error("view");
+  const shown = {
+    ...view,
+    roles: view.roles.map((role) =>
+      role.id === "worker"
+        ? {
+            ...role,
+            serviceTier: "fast",
+            selection: { status: "selected", results: "eval/results/worker.md", freezeCommit: "abc1234", runs: 6 },
+          }
+        : role,
+    ),
+  };
+  const slot = open(() => shown);
+  const worker = await slot.findByTestId("role-worker");
+  expect(worker.textContent).toContain("service tier");
+  expect(worker.textContent).toContain("fast");
+  expect(worker.textContent).toContain("orch_report");
+  expect(worker.textContent).toContain("selected");
+  expect(worker.textContent).toContain("eval/results/worker.md");
+  const link = worker.querySelector("a");
+  expect(link?.textContent).toBe("eval/results/worker.md");
+  expect(link?.getAttribute("href")).toBe("eval/results/worker.md");
+  expect(slot.getByTestId("role-scout").querySelector("a")).toBeNull();
+  const scout = slot.getByTestId("role-scout");
+  expect(scout.textContent).toContain("default");
+  expect(scout.textContent).toContain("pending");
+  expect(slot.getByTestId("role-manager").textContent).toContain("orch_start_run");
+});
+
 test("the panel shows when conditions and the rework limit", async () => {
   const view = shippedView();
   const slot = open(() => view);

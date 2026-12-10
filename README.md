@@ -232,10 +232,14 @@ new migrations at the end of the list.
 - `tracker/` — the forked task tracker (server, CLI, UI) and its vendored shared UI.
 - `test/` — plugin activation, board and tracker behavior through the SDK testing host.
 
+## Role profiles
+
+What a role runs on lives in `profiles/<role>.yaml` (provider, model, reasoning, optional `service_tier`, skills, tools, `writes`, `selection`); its prompt and contract (`artifact`, `verdict`, `long_lived`) stay in `roles/<role>.md`. The loader refuses a role without every field. The profile is applied to the real thread: `threads.spawn` gets the provider, model, reasoning and tier, and `bb.agents.configure` gives the thread exactly the listed skills and tools. `selection` stays `pending` until a model is chosen by A/B tests. The format, the table of what enforces each key and the limits are in `profiles/Profiles.md`, section Role profiles.
+
 ## Profiles tab
 
 The **Profiles** panel (`/plugins/orchestrator/profiles`) is read-only. It shows
-every role (provider, model, reasoning, skills, writes, verdict, body), and every
+every role (provider, model, reasoning, service tier, tools, skills, writes, selection, verdict, body), and every
 chain with its transitions, `when` conditions, rework limit and a Mermaid diagram
 where rework edges are dashed. All of it comes from the `orchGetProfiles` RPC,
 which reads the current files through the same loader the engine uses. While the

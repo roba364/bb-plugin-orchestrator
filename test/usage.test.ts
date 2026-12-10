@@ -164,5 +164,5 @@ test("usage and role settings are exposed per step for retro and model compariso
   const step = stepOf(await getRun(harness, runId), "scout");
   expect(step.usage).toMatchObject({ inputTokens: 16, outputTokens: 3249, cachedInputTokens: 475103 });
   expect(step.usage.readAt).toEqual(expect.any(Number));
-  expect(step.settings).toEqual({ provider: "claude-code", model: expect.any(String), reasoning: expect.any(String) });
+  expect(step.settings).toEqual({ provider: "claude-code", model: expect.any(String), reasoning: expect.any(String), serviceTier: null });
 });

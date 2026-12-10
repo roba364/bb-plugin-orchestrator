@@ -143,7 +143,7 @@ function initRepo(dir: string, run: (...args: string[]) => string): void {
   run("commit", "-q", "-m", "initial");
 }
 
-export async function activate(): Promise<Harness> {
+export async function activate(options: { agentSkillIds?: readonly string[] } = {}): Promise<Harness> {
   envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
   disposeFakeGh();
   installFakeGh();
@@ -154,7 +154,7 @@ export async function activate(): Promise<Harness> {
   origin = createOrigin(envDir);
   host = createFakePluginHost({
     pluginId: "orchestrator",
-    agentSkillIds: ["orchestrator", "orchestrator-retro"],
+    agentSkillIds: options.agentSkillIds ?? ["orchestrator", "orchestrator-retro"],
     settings: { directWorktree: false },
   });
   await plugin(host.bb);
@@ -377,9 +377,9 @@ export function tick(): Promise<void> {
 
 export const GOOD_VERDICT = { verdict: { status: "ok", summary: "Export loops on cycles" } };
 
-export async function toolNames(harness: Harness, pluginMetadata: Record<string, string>) {
+export async function agentConfig(harness: Harness, pluginMetadata: Record<string, string>, threadId = "t") {
   const base = {
-    thread: { id: "t", title: null, parentThreadId: null, sourceThreadId: null },
+    thread: { id: threadId, title: null, parentThreadId: null, sourceThreadId: null },
     project: { id: LAUNCHER_PROJECT, kind: "standard", name: "P", gitRemoteUrl: null },
     environment: null,
     host: null,
@@ -387,7 +387,11 @@ export async function toolNames(harness: Harness, pluginMetadata: Record<string,
     origin: { kind: null, pluginId: null },
   } as any;
   const resolved = await harness.resolveAgentConfiguration({ ...base, pluginMetadata });
-  return resolved.tools.map((entry) => entry.name).sort();
+  return { tools: resolved.tools.map((entry) => entry.name).sort(), skills: resolved.skills };
+}
+
+export async function toolNames(harness: Harness, pluginMetadata: Record<string, string>) {
+  return (await agentConfig(harness, pluginMetadata)).tools;
 }
 
 export async function taskByKey(harness: Harness, taskKey: string) {

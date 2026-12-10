@@ -19,19 +19,16 @@ import {
   type EngineContext,
 } from "./context";
 import { attemptHandoff } from "./handoff";
-import { MANAGER_TOOLS } from "./manager-spawn";
 import { notifyManager } from "./notify";
-import { RETRO_TOOLS } from "./retro/types";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
+import { spawnSettingsOf } from "./profiles/apply";
+import type { LoadResult } from "./profiles/load";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
-
-const ROLE_TOOLS = ["orch_report"];
-const SHIPPER_TOOLS = ["orch_report", "orch_gate"];
 
 export function fail(text: string): PluginAgentToolResult {
   return { content: [{ type: "text", text }], isError: true };
@@ -157,17 +154,28 @@ export function registerTools(context: EngineContext): void {
     return { from: moved.from, reason: moved.reason ?? "", artifactPath: artifactFor(run.task_key, artifact) };
   }
 
+  let lastLoaded: Extract<LoadResult, { ok: true }> | null = null;
+
   bb.agents.configure((config) => {
     const role = config.pluginMetadata.role;
-    if (role === "manager") return { tools: MANAGER_TOOLS, skills: [] };
-    if (role === "retro") return { tools: RETRO_TOOLS, skills: [] };
+    if (role === "manager" || role === "retro") {
+      const active = role === "manager" ? store.activeRunForManager(config.thread.id) : undefined;
+      const snapshot = active ? profilesOfRun(active) : null;
+      let source = snapshot?.ok && snapshot.files.roleProfiles ? snapshot : null;
+      if (!source) {
+        const current = profilesOf(context);
+        if (current.ok) lastLoaded = current;
+        source = lastLoaded;
+      }
+      const definition = source?.roles.get(role);
+      return { tools: definition?.tools ?? [], skills: definition?.skills ?? [] };
+    }
     if (typeof role === "string") {
       const runId = config.pluginMetadata.runId;
       const run = typeof runId === "string" ? store.getRun(runId) : undefined;
       const profiles = run ? profilesOfRun(run) : null;
       const definition = profiles?.ok ? profiles.roles.get(role) : undefined;
-      const reports = !!definition?.verdictSpec && !!definition.artifact;
-      return { tools: reports ? (role === "shipper" ? SHIPPER_TOOLS : ROLE_TOOLS) : [], skills: [] };
+      return { tools: definition?.tools ?? [], skills: definition?.skills ?? [] };
     }
     return { tools: [], skills: ["orchestrator", "orchestrator-retro"] };
   });
@@ -369,9 +377,7 @@ export function registerTools(context: EngineContext): void {
             projectId: run.project_id,
             parentThreadId: run.manager_thread_id,
             environment: { type: "reuse", environmentId: run.worktree_env_id },
-            providerId: role.providerId,
-            model: role.model,
-            reasoningLevel: role.reasoningLevel,
+            ...spawnSettingsOf(role),
             title: `${run.task_key} · ${role.id}`,
             prompt: buildBrief({
               role,

@@ -1,0 +1,10 @@
+provider: claude-code
+model: claude-sonnet-5-5
+reasoning: medium
+skills: []
+tools:
+  - orch_report
+  - orch_gate
+writes: false
+selection:
+  status: pending

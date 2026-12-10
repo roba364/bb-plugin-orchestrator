@@ -49,13 +49,10 @@ chains:
 
 # Profiles
 
-Roles live in `roles/<id>.md`: YAML frontmatter plus the role prompt as the body.
+Roles live in `roles/<id>.md`: the role prompt as the body, with optional YAML frontmatter for the contract of the role. What the role runs on (model, tools, skills, write right) lives in `profiles/<id>.yaml`, see Role profiles.
 
-Role frontmatter:
+Role frontmatter (contract of the role, independent of the model):
 
-- `provider`, `model`, `reasoning` (`low`, `medium`, `high`): required.
-- `skills`: list of skill ids, default empty.
-- `writes`: whether the role may change source files, default `false`.
 - `long_lived`: the role's thread stays idle between messages and is not failed when it goes idle without a report; default `false`. Only the watcher sets it.
 - `artifact`: file the role writes under `docs/orch/<KEY>/`; required for roles used in a chain.
 - `verdict`: `status` lists allowed statuses; `fields` maps a field name to `{ type, required }` where `type` is `string`, `number`, `boolean` or `string[]`. A required string `summary` is mandatory.
@@ -75,6 +72,33 @@ Transition rules:
 - A role must report before the run moves on, and a role cannot be skipped.
 
 The profile version of a run is the git commit of this repository when the run starts.
+
+## Role profiles
+
+Every role has a profile `profiles/<role>.yaml`; a role without one, or a profile without a role, fails the load. A sub-agent of a role has `profiles/<role>.<subagent>.yaml` and the prompt `roles/<role>.<subagent>.md`; the part before the first dot is the parent role and must exist. The plugin ships no sub-agent profiles yet.
+
+All keys are required except `service_tier`; an unknown key, an empty value or an unknown tool fails the load with `profiles/<role>.yaml: <field> is required` or a message naming the value.
+
+- `provider`, `model`: ids of the provider and the model.
+- `reasoning`: `low`, `medium` or `high`.
+- `service_tier`: optional id of a provider service tier, for example `fast`; without it the thread is spawned without a tier.
+- `skills`: skill ids; every id must be a directory `skills/<id>/SKILL.md` of the plugin, names are unique. May be empty, but is stated.
+- `tools`: names of `orch_*` tools. A role with a `verdict` lists `orch_report`; the shipper also lists `orch_gate`.
+- `writes`: whether the role may change source files.
+- `selection`: how the model was chosen. `{ status: pending }` until an A/B result exists; later `{ status: selected | tie, results: <path of the result file>, freeze_commit: <commit>, runs: <number> }`.
+
+What enforces each key:
+
+| Key | Mechanism | Proof |
+| --- | --- | --- |
+| `provider`, `model`, `reasoning`, `service_tier` | arguments of `threads.spawn` for the thread of the role, the Manager and the retro | test/profile-apply.test.ts reads them from the spawn call |
+| `skills` | `bb.agents.configure` selects exactly these skills for the thread of the role; the host accepts only skills of the plugin manifest | test/profile-apply.test.ts reads `resolveAgentConfiguration` |
+| `tools` | `bb.agents.configure` selects exactly these `orch_*` tools; besides that every tool checks its caller (`getActingManager`, `stepByThread`) | test/profile-apply.test.ts, test/restrictions.test.ts |
+| `writes: true` | the scope guard checks the files of the worker against the `scope` of `plan.md` when it reports `ok` | test/scope-guard.test.ts |
+| `writes: false` | the text of the role prompt only; nothing stops a write at run time | none |
+| `selection` | read and shown in the Profiles tab; written by the A/B selection | test/profile-loader.test.ts |
+
+Limits: the built-in tools of a provider (shell, editor) are not governed by a profile. A run reads the profiles from the snapshot taken when it started, so a later edit changes only new runs. After a plugin restart with broken profile files the retro thread starts without tools until the files are fixed. The load result carries a `fingerprint` (sha256 of every profile, role and this file) that identifies the exact set of roles.
 
 ## research
 

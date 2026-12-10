@@ -8,13 +8,21 @@ export type VerdictSpec = {
   fields: Record<string, { type: FieldType; required: boolean }>;
 };
 
+export type Selection =
+  | { status: "pending" }
+  | { status: "selected" | "tie"; results: string; freeze_commit: string; runs: number };
+
 export type RoleDef = {
   id: string;
   providerId: string;
   model: string;
   reasoningLevel: "low" | "medium" | "high";
+  serviceTier: string | null;
   skills: string[];
+  tools: string[];
   writes: boolean;
+  selection: Selection;
+  parent: string | null;
   longLived: boolean;
   artifact: string | null;
   verdictSpec: VerdictSpec | null;
@@ -38,20 +46,47 @@ const fieldSpec = z.strictObject({
   required: z.boolean().default(true),
 });
 
+const verdictShape = z.strictObject({
+  status: z.array(z.string().min(1)).min(1),
+  fields: z.record(z.string(), fieldSpec),
+});
+
 export const roleFrontmatter = z.strictObject({
+  long_lived: z.boolean().default(false),
+  artifact: z.string().min(1).optional(),
+  verdict: verdictShape.optional(),
+});
+
+export const legacyRoleFrontmatter = roleFrontmatter.extend({
   provider: z.string().min(1),
   model: z.string().min(1),
   reasoning: z.enum(["low", "medium", "high"]),
   skills: z.array(z.string()).default([]),
   writes: z.boolean().default(false),
-  long_lived: z.boolean().default(false),
-  artifact: z.string().min(1).optional(),
-  verdict: z
-    .strictObject({
-      status: z.array(z.string().min(1)).min(1),
-      fields: z.record(z.string(), fieldSpec),
-    })
+});
+
+export const selectionSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("pending") }),
+  z.strictObject({
+    status: z.enum(["selected", "tie"]),
+    results: z.string().min(1),
+    freeze_commit: z.string().min(1),
+    runs: z.number().int().min(1),
+  }),
+]);
+
+export const profileFile = z.strictObject({
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  reasoning: z.enum(["low", "medium", "high"]),
+  service_tier: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]*$/)
     .optional(),
+  skills: z.array(z.string().min(1)),
+  tools: z.array(z.string().min(1)),
+  writes: z.boolean(),
+  selection: selectionSchema,
 });
 
 export const chainSpec = z.strictObject({

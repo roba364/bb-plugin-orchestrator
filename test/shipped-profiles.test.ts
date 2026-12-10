@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
+import { parse } from "yaml";
 
+import { KNOWN_TOOLS } from "../engine/profiles/known-tools";
 import { loadProfiles } from "../engine/profiles/load";
 import { activate, toolNames, useEngineHarness } from "./support/engine-harness";
 
@@ -220,4 +222,58 @@ test("Profiles.md documents the Manager", () => {
   for (const word of ["orch_next_task", "orch_get_task", "## Requirements", "orch_record_decisions", "orch-manager/", "manager_checkout_dirty", "manager_check_failed", "--chain"]) {
     expect(text, word).toContain(word);
   }
+});
+
+const MANAGER_TOOL_NAMES_IN_ORDER = [
+  "orch_start_run",
+  "orch_next_task",
+  "orch_get_task",
+  "orch_record_decisions",
+  "orch_spawn_role",
+  "orch_transition",
+  "orch_finish",
+];
+
+const BEFORE_MIGRATION: Record<string, { model: string; writes: boolean; tools: string[] }> = {
+  manager: { model: "claude-opus-5-5", writes: false, tools: MANAGER_TOOL_NAMES_IN_ORDER },
+  scout: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
+  planner: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
+  worker: { model: "claude-sonnet-5-5", writes: true, tools: ["orch_report"] },
+  reviewer: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
+  shipper: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report", "orch_gate"] },
+  watcher: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
+  retro: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_metrics", "orch_run_case", "orch_retro_file", "orch_retro_verify"] },
+};
+
+test("every role has a profile with the same values as before the migration", () => {
+  const { roles } = shipped();
+  expect([...roles.keys()].sort()).toEqual(Object.keys(BEFORE_MIGRATION).sort());
+  for (const [id, before] of Object.entries(BEFORE_MIGRATION)) {
+    expect(roles.get(id), id).toMatchObject({
+      providerId: "claude-code",
+      model: before.model,
+      reasoningLevel: "medium",
+      serviceTier: null,
+      skills: [],
+      writes: before.writes,
+      tools: before.tools,
+      selection: { status: "pending" },
+      parent: null,
+    });
+  }
+});
+
+test("roles/*.md keep only the contract keys", () => {
+  for (const name of readdirSync("roles")) {
+    const match = /^---\n([\s\S]*?)\n---/.exec(readFileSync(join("roles", name), "utf8"));
+    const keys = match ? Object.keys(parse(match[1]!) as object) : [];
+    for (const key of keys) expect(["artifact", "verdict", "long_lived"], `${name}: ${key}`).toContain(key);
+  }
+});
+
+test("the tools of the profiles are known tools and every tool is known", async () => {
+  const harness = await activate();
+  const registered = harness.inspection.registrations.agentTools.map((entry) => entry.name).sort();
+  expect([...KNOWN_TOOLS].sort()).toEqual(registered);
+  for (const role of shipped().roles.values()) for (const name of role.tools) expect(registered).toContain(name);
 });

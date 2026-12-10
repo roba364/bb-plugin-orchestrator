@@ -1,0 +1,12 @@
+provider: claude-code
+model: claude-sonnet-5-5
+reasoning: medium
+skills: []
+tools:
+  - orch_metrics
+  - orch_run_case
+  - orch_retro_file
+  - orch_retro_verify
+writes: false
+selection:
+  status: pending

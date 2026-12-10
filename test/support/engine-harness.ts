@@ -154,7 +154,7 @@ export async function activate(): Promise<Harness> {
   origin = createOrigin(envDir);
   host = createFakePluginHost({
     pluginId: "orchestrator",
-    agentSkillIds: ["orchestrator"],
+    agentSkillIds: ["orchestrator", "orchestrator-retro"],
     settings: { directWorktree: false },
   });
   await plugin(host.bb);

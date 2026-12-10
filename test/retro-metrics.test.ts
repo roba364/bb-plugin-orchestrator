@@ -187,7 +187,7 @@ test("only the retro thread can read metrics, and only a retro role sees the too
   const parsed = JSON.parse(allowed.text);
   expect(parsed.window.basis).toBe("orch_runs.created_at, from inclusive, to exclusive");
   expect(parsed.roles.find((entry: any) => entry.role === "worker")).toMatchObject({ observations: 6, reworkShare: 0.5 });
-  expect(await toolNames(f.harness, { role: "retro" })).toEqual(["orch_metrics", "orch_run_case"]);
+  expect(await toolNames(f.harness, { role: "retro" })).toEqual(["orch_metrics", "orch_retro_file", "orch_retro_verify", "orch_run_case"]);
   expect(await toolNames(f.harness, { role: "manager" })).not.toContain("orch_metrics");
   expect(await toolNames(f.harness, { role: "worker", runId: f.merged })).not.toContain("orch_metrics");
   expect(await toolNames(f.harness, {})).toEqual([]);

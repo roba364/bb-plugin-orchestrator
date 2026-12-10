@@ -4,7 +4,7 @@ import { createReservations, type EngineContext, type Tracker } from "./context"
 import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
-import { MARK_COMMAND, runMark } from "./retro/command";
+import { MARK_COMMAND, RETRO_COMMAND, runMark, runRetro } from "./retro/command";
 import { registerRetroTools } from "./retro/tools";
 import { reconcileRunningSteps, sweepAll } from "./reconcile";
 import { registerRpc } from "./rpc";
@@ -44,9 +44,10 @@ export function registerEngine(
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
   bb.background.service("orch-pr-watch", { start: createPrWatcher(context).start });
   return {
-    commands: [START_COMMAND, MARK_COMMAND],
+    commands: [START_COMMAND, MARK_COMMAND, RETRO_COMMAND],
     start: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> =>
       runStart(context, argv, ctx),
     mark: (argv: string[]): Promise<PluginCliResult> => runMark(context, argv),
+    retro: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> => runRetro(context, argv, ctx),
   };
 }

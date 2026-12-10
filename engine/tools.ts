@@ -169,7 +169,7 @@ export function registerTools(context: EngineContext): void {
       const reports = !!definition?.verdictSpec && !!definition.artifact;
       return { tools: reports ? (role === "shipper" ? SHIPPER_TOOLS : ROLE_TOOLS) : [], skills: [] };
     }
-    return { tools: [], skills: ["orchestrator"] };
+    return { tools: [], skills: ["orchestrator", "orchestrator-retro"] };
   });
 
   bb.agents.registerTool({

@@ -36,6 +36,8 @@ test("registers the orchestrator tools and a configuration provider", async () =
     "orch_next_task",
     "orch_record_decisions",
     "orch_report",
+    "orch_retro_file",
+    "orch_retro_verify",
     "orch_run_case",
     "orch_spawn_role",
     "orch_start_run",

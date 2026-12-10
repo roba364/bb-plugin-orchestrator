@@ -1,9 +1,4 @@
 ---
-provider: fixture-provider
-model: fixture-model
-reasoning: low
-skills: [fixture-skill]
-writes: false
 long_lived: true
 artifact: research.md
 verdict:

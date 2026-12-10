@@ -1,9 +1,4 @@
 ---
-provider: claude-code
-model: claude-sonnet-5-5 # temporary until ORCH-13
-reasoning: medium
-skills: []
-writes: true
 artifact: work.md
 verdict:
   status: [ok, plan_invalid]

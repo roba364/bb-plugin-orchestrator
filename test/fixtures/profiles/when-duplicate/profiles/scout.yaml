@@ -1,0 +1,10 @@
+provider: fixture-provider
+model: fixture-model
+reasoning: low
+skills:
+  - fixture-skill
+tools:
+  - orch_report
+writes: false
+selection:
+  status: pending

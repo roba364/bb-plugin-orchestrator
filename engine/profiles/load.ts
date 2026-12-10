@@ -1,13 +1,18 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+
+import { KNOWN_TOOLS } from "./known-tools";
 
 import {
   chainSpec,
   compileVerdict,
   describeIssues,
   hasSummary,
+  legacyRoleFrontmatter,
+  profileFile,
   profilesFrontmatter,
   roleFrontmatter,
   type ChainDef,
@@ -17,7 +22,11 @@ import {
 
 export type { ChainDef, RoleDef, VerdictSpec } from "./schema";
 
-export type ProfileFiles = { profiles: string; roles: Record<string, string> };
+export type ProfileFiles = {
+  profiles: string;
+  roles: Record<string, string>;
+  roleProfiles?: Record<string, string>;
+};
 
 export type LoadResult =
   | {
@@ -25,6 +34,7 @@ export type LoadResult =
       roles: Map<string, RoleDef>;
       chains: Map<string, ChainDef>;
       version: string;
+      fingerprint: string;
       files: ProfileFiles;
     }
   | { ok: false; errors: string[] };
@@ -50,43 +60,77 @@ export function splitFrontmatter(
   return { data, body };
 }
 
-function loadRole(id: string, text: string, errors: string[], file: string): RoleDef | null {
+const LEGACY_REPORT_TOOLS = ["orch_report"];
+const LEGACY_SHIPPER_TOOLS = ["orch_report", "orch_gate"];
+
+function parseVerdict(
+  front: { verdict?: VerdictSpec },
+  errors: string[],
+  file: string,
+): { ok: true; spec: VerdictSpec | null } | { ok: false } {
+  if (!front.verdict) return { ok: true, spec: null };
+  if (!hasSummary(front.verdict)) {
+    errors.push(`${file}: verdict.fields must include a required string field "summary"`);
+    return { ok: false };
+  }
+  return { ok: true, spec: front.verdict };
+}
+
+function splitRole(text: string, errors: string[], file: string): { data: unknown; body: string } | null {
+  if (!FRONTMATTER.test(text)) {
+    return { data: {}, body: text.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/\s+$/, "") };
+  }
   const split = splitFrontmatter(text);
   if ("error" in split) {
     errors.push(`${file}: ${split.error}`);
     return null;
   }
-  const parsed = roleFrontmatter.safeParse(split.data);
+  return { data: split.data ?? {}, body: split.body };
+}
+
+function parentOf(id: string): string | null {
+  const dot = id.indexOf(".");
+  return dot < 0 ? null : id.slice(0, dot);
+}
+
+const REQUIRED_PROFILE_KEYS = ["provider", "model", "reasoning", "skills", "tools", "writes", "selection"];
+
+function loadProfile(id: string, text: string, errors: string[], skillNames: Set<string> | null) {
+  const file = `profiles/${id}.yaml`;
+  let data: unknown;
+  try {
+    data = parse(text);
+  } catch (error) {
+    errors.push(`${file}: invalid YAML: ${message(error)}`);
+    return null;
+  }
+  const present = typeof data === "object" && data !== null ? (data as Record<string, unknown>) : {};
+  const missing = REQUIRED_PROFILE_KEYS.filter((key) => present[key] === undefined);
+  if (missing.length > 0) {
+    for (const key of missing) errors.push(`${file}: ${key} is required`);
+    return null;
+  }
+  const parsed = profileFile.safeParse(data);
   if (!parsed.success) {
     errors.push(`${file}: ${describeIssues(parsed.error)}`);
     return null;
   }
-  const front = parsed.data;
-  let verdictSpec: VerdictSpec | null = null;
-  if (front.verdict) {
-    verdictSpec = front.verdict;
-    if (!hasSummary(verdictSpec)) {
-      errors.push(`${file}: verdict.fields must include a required string field "summary"`);
-      return null;
-    }
+  const profile = parsed.data;
+  const before = errors.length;
+  const seen = new Set<string>();
+  for (const skill of profile.skills) {
+    if (seen.has(skill)) errors.push(`${file}: duplicate skill "${skill}"`);
+    seen.add(skill);
+    if (skillNames && !skillNames.has(skill)) errors.push(`${file}: skill "${skill}" is not shipped in skills/`);
   }
-  return {
-    id,
-    providerId: front.provider,
-    model: front.model,
-    reasoningLevel: front.reasoning,
-    skills: front.skills,
-    writes: front.writes,
-    longLived: front.long_lived,
-    artifact: front.artifact ?? null,
-    verdictSpec,
-    verdict: verdictSpec ? compileVerdict(verdictSpec) : null,
-    body: split.body,
-  };
+  for (const tool of profile.tools) {
+    if (!(KNOWN_TOOLS as readonly string[]).includes(tool)) errors.push(`${file}: unknown tool "${tool}"`);
+  }
+  return errors.length > before ? null : profile;
 }
 
 function readFiles(root: string, errors: string[]): ProfileFiles {
-  const files: ProfileFiles = { profiles: "", roles: {} };
+  const files: ProfileFiles = { profiles: "", roles: {}, roleProfiles: {} };
   const directory = join(root, "roles");
   if (!existsSync(directory)) {
     errors.push(`roles directory not found: ${directory}`);
@@ -95,17 +139,121 @@ function readFiles(root: string, errors: string[]): ProfileFiles {
       files.roles[name.slice(0, -3)] = readFileSync(join(directory, name), "utf8");
     }
   }
-  const file = join(root, "profiles", "Profiles.md");
+  const profiles = join(root, "profiles");
+  if (existsSync(profiles)) {
+    for (const name of readdirSync(profiles).filter((entry) => entry.endsWith(".yaml")).sort()) {
+      files.roleProfiles![name.slice(0, -5)] = readFileSync(join(profiles, name), "utf8");
+    }
+  }
+  const file = join(profiles, "Profiles.md");
   if (!existsSync(file)) errors.push(`profiles file not found: ${file}`);
   else files.profiles = readFileSync(file, "utf8");
   return files;
 }
 
-function loadRoles(files: ProfileFiles, errors: string[]): Map<string, RoleDef> {
+function readSkillNames(root: string): Set<string> {
+  const directory = join(root, "skills");
+  if (!existsSync(directory)) return new Set();
+  return new Set(
+    readdirSync(directory, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && existsSync(join(directory, entry.name, "SKILL.md")))
+      .map((entry) => entry.name),
+  );
+}
+
+export function fingerprintOf(files: ProfileFiles): string {
+  const entries: [string, string][] = [["profiles/Profiles.md", files.profiles]];
+  for (const [id, text] of Object.entries(files.roles)) entries.push([`roles/${id}.md`, text]);
+  for (const [id, text] of Object.entries(files.roleProfiles ?? {})) entries.push([`profiles/${id}.yaml`, text]);
+  entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const hash = createHash("sha256");
+  for (const [path, text] of entries) hash.update(`${path}\0${text}\0`);
+  return hash.digest("hex");
+}
+
+function loadRoles(files: ProfileFiles, errors: string[], skillNames: Set<string> | null): Map<string, RoleDef> {
   const roles = new Map<string, RoleDef>();
+  const profileTexts = files.roleProfiles;
   for (const [id, text] of Object.entries(files.roles)) {
-    const role = loadRole(id, text, errors, `roles/${id}.md`);
-    if (role) roles.set(id, role);
+    const file = `roles/${id}.md`;
+    const split = splitRole(text, errors, file);
+    if (!split) continue;
+    if (!profileTexts) {
+      const parsed = legacyRoleFrontmatter.safeParse(split.data);
+      if (!parsed.success) {
+        errors.push(`${file}: ${describeIssues(parsed.error)}`);
+        continue;
+      }
+      const front = parsed.data;
+      const verdict = parseVerdict(front, errors, file);
+      if (!verdict.ok) continue;
+      roles.set(id, {
+        id,
+        providerId: front.provider,
+        model: front.model,
+        reasoningLevel: front.reasoning,
+        serviceTier: null,
+        skills: front.skills,
+        tools: verdict.spec && front.artifact ? (id === "shipper" ? LEGACY_SHIPPER_TOOLS : LEGACY_REPORT_TOOLS) : [],
+        writes: front.writes,
+        selection: { status: "pending" },
+        parent: null,
+        longLived: front.long_lived,
+        artifact: front.artifact ?? null,
+        verdictSpec: verdict.spec,
+        verdict: verdict.spec ? compileVerdict(verdict.spec) : null,
+        body: split.body,
+      });
+      continue;
+    }
+    const profileText = profileTexts[id];
+    if (profileText === undefined) {
+      errors.push(`${file}: profiles/${id}.yaml is missing`);
+      continue;
+    }
+    const parsed = roleFrontmatter.safeParse(split.data);
+    if (!parsed.success) {
+      errors.push(`${file}: ${describeIssues(parsed.error)}`);
+      continue;
+    }
+    const front = parsed.data;
+    const verdict = parseVerdict(front, errors, file);
+    const profile = loadProfile(id, profileText, errors, skillNames);
+    if (!verdict.ok || !profile) continue;
+    if (verdict.spec && !profile.tools.includes("orch_report")) {
+      errors.push(`profiles/${id}.yaml: tools must include orch_report`);
+      continue;
+    }
+    if (id === "shipper" && !profile.tools.includes("orch_gate")) {
+      errors.push(`profiles/${id}.yaml: tools must include orch_gate`);
+      continue;
+    }
+    roles.set(id, {
+      id,
+      providerId: profile.provider,
+      model: profile.model,
+      reasoningLevel: profile.reasoning,
+      serviceTier: profile.service_tier ?? null,
+      skills: profile.skills,
+      tools: profile.tools,
+      writes: profile.writes,
+      selection: profile.selection,
+      parent: parentOf(id),
+      longLived: front.long_lived,
+      artifact: front.artifact ?? null,
+      verdictSpec: verdict.spec,
+      verdict: verdict.spec ? compileVerdict(verdict.spec) : null,
+      body: split.body,
+    });
+  }
+  if (profileTexts) {
+    for (const id of Object.keys(profileTexts)) {
+      if (files.roles[id] === undefined) errors.push(`profiles/${id}.yaml: roles/${id}.md is missing`);
+      const parent = parentOf(id);
+      if (parent && files.roles[parent] === undefined) {
+        errors.push(`profiles/${id}.yaml: parent role "${parent}" is missing`);
+      }
+    }
   }
   return roles;
 }
@@ -202,20 +350,25 @@ function readVersion(root: string, errors: string[]): string {
   }
 }
 
-export function parseProfiles(files: ProfileFiles, version: string, errors: string[] = []): LoadResult {
-  const roles = loadRoles(files, errors);
+export function parseProfiles(
+  files: ProfileFiles,
+  version: string,
+  errors: string[] = [],
+  skillNames: Set<string> | null = null,
+): LoadResult {
+  const roles = loadRoles(files, errors, skillNames);
   const chains = errors.some((error) => error.startsWith("profiles file not found"))
     ? new Map<string, ChainDef>()
     : loadChains(files.profiles, roles, errors);
   if (errors.length > 0) return { ok: false, errors };
-  return { ok: true, roles, chains, version, files };
+  return { ok: true, roles, chains, version, fingerprint: fingerprintOf(files), files };
 }
 
 export function loadProfiles(root: string): LoadResult {
   const errors: string[] = [];
   const files = readFiles(root, errors);
   const version = readVersion(root, errors);
-  return parseProfiles(files, version, errors);
+  return parseProfiles(files, version, errors, readSkillNames(root));
 }
 
 export function loadProfilesFromSnapshot(files: ProfileFiles, version: string): LoadResult {

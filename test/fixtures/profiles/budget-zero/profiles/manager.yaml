@@ -1,0 +1,8 @@
+provider: fixture-provider
+model: fixture-manager-model
+reasoning: high
+skills: []
+tools: []
+writes: false
+selection:
+  status: pending

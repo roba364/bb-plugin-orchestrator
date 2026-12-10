@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
@@ -89,8 +89,9 @@ test("an in-flight run keeps the profile it started with", async () => {
   const harness = await activate();
   const { runId } = await startRun(harness, "implement");
   const original = await getRun(harness, runId);
-  const scoutModel = readFileSync(join(state.root, "roles/scout.md"), "utf8").match(/^model: (\S+)/m)![1];
-  edit("roles/scout.md", (text) => text.replace(/^model: \S+.*$/m, "model: edited-model").replace("You are the scout.", "You are the edited scout."));
+  const scoutModel = readFileSync(join(state.root, "profiles/scout.yaml"), "utf8").match(/^model: (\S+)/m)![1];
+  edit("profiles/scout.yaml", (text) => text.replace(/^model: \S+.*$/m, "model: edited-model"));
+  edit("roles/scout.md", (text) => text.replace("You are the scout.", "You are the edited scout."));
   edit("profiles/Profiles.md", (text) => text.replace("      scout: [planner, blocked]\n      planner: [worker, blocked]\n      worker: [reviewer,", "      scout: [blocked]\n      planner: [worker, blocked]\n      worker: [reviewer,"));
   const scoutThread = await spawnRole(harness, runId, "scout");
   const spawn = harness.inspection.sdk.callsTo("threads.spawn")[1]?.[0] as { model: string; prompt: string };
@@ -127,13 +128,35 @@ test("an in-flight run keeps working while profiles are broken", async () => {
   expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
 });
 
+function legacySnapshot() {
+  const base = resolve("test/fixtures/legacy-snapshot");
+  const roles: Record<string, string> = {};
+  for (const name of readdirSync(join(base, "roles"))) roles[name.slice(0, -3)] = readFileSync(join(base, "roles", name), "utf8");
+  return { profiles: readFileSync(join(base, "Profiles.md"), "utf8"), roles };
+}
+
+test("a snapshot of an older run without roleProfiles still loads", () => {
+  const old = loadProfilesFromSnapshot(legacySnapshot(), "old-version");
+  if (!old.ok) throw new Error(old.errors.join("\n"));
+  expect(old.roles.get("worker")).toMatchObject({
+    providerId: "claude-code",
+    model: "claude-sonnet-5-5",
+    reasoningLevel: "medium",
+    writes: true,
+    tools: ["orch_report"],
+    serviceTier: null,
+  });
+  expect(old.roles.get("shipper")!.tools).toEqual(["orch_report", "orch_gate"]);
+  expect(old.roles.get("manager")!.tools).toEqual([]);
+});
+
 test("a profile snapshot without long_lived reads as not long lived", () => {
-  const loaded = profiles();
+  const snapshot = legacySnapshot();
   const roles = Object.fromEntries(
-    Object.entries(loaded.files.roles).map(([id, text]) => [id, text.replace(/^long_lived: .*\n/m, "")]),
+    Object.entries(snapshot.roles).map(([id, text]) => [id, text.replace(/^long_lived: .*\n/m, "")]),
   );
   expect(roles.watcher).not.toContain("long_lived");
-  const old = loadProfilesFromSnapshot({ profiles: loaded.files.profiles, roles }, loaded.version);
+  const old = loadProfilesFromSnapshot({ profiles: snapshot.profiles, roles }, "old-version");
   if (!old.ok) throw new Error(old.errors.join("\n"));
   expect([...old.roles.values()].map((role) => role.longLived)).toEqual(new Array(old.roles.size).fill(false));
 });
@@ -204,7 +227,7 @@ test("the profiles RPC and orch_start_run report the same errors for broken file
 test("a broken role file gives errors and no roles", async () => {
   makeRoot();
   const harness = await activate();
-  edit("roles/scout.md", () => "broken");
+  edit("roles/scout.md", () => "---\nbogus: 1\n---\nbroken");
   const reply = await profilesReply(harness);
   expect(reply.ok).toBe(false);
   expect(reply.errors!.join("\n")).toContain("roles/scout.md");
@@ -217,7 +240,7 @@ test("the profiles RPC shows the errors of the current files while an in-flight 
   const harness = await activate();
   const { runId } = await startRun(harness, "implement");
   const original = await getRun(harness, runId);
-  const scoutModel = readFileSync(join(state.root, "roles/scout.md"), "utf8").match(/^model: (\S+)/m)![1];
+  const scoutModel = readFileSync(join(state.root, "profiles/scout.yaml"), "utf8").match(/^model: (\S+)/m)![1];
   const profilesFile = readFileSync(join(state.root, "profiles/Profiles.md"), "utf8");
   edit("profiles/Profiles.md", () => "not frontmatter");
   const broken = await profilesReply(harness);
@@ -228,7 +251,7 @@ test("the profiles RPC shows the errors of the current files while an in-flight 
   expect((await transition(harness, runId, "planner")).isError).toBe(false);
   expect((await getRun(harness, runId)).profileVersion).toBe(original.profileVersion);
   edit("profiles/Profiles.md", () => profilesFile);
-  edit("roles/scout.md", (text) => text.replace(/^model: \S+.*$/m, "model: edited-model"));
+  edit("profiles/scout.yaml", (text) => text.replace(/^model: \S+.*$/m, "model: edited-model"));
   const fixed = await profilesReply(harness);
   expect(fixed.ok).toBe(true);
   expect(fixed.roles!.find((role) => role.id === "scout")!.model).toBe("edited-model");

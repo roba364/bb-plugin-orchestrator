@@ -14,6 +14,9 @@ export function makeStandRoot(): string {
   }
   const run = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
   run("init", "-q", "-b", "main");
+  execFileSync("git", ["-C", root, "config", "user.name", "t"]);
+  execFileSync("git", ["-C", root, "config", "user.email", "t@t"]);
+  execFileSync("git", ["-C", root, "config", "commit.gpgsign", "false"]);
   run("add", "-A");
   run("commit", "-qm", "base");
   return root;

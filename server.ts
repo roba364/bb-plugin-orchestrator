@@ -3363,6 +3363,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (argv[0] === "start") return await engine.start(argv.slice(1), ctx);
       if (argv[0] === "mark") return await engine.mark(argv.slice(1));
       if (argv[0] === "retro") return await engine.retro(argv.slice(1), ctx);
+      if (argv[0] === "ab") return await engine.ab(argv.slice(1), ctx);
       const [command, ...rest] = argv;
       const parsed = parseArgv(rest);
       const json = has(parsed, "json");

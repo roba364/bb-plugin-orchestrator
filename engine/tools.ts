@@ -19,12 +19,14 @@ import {
 } from "./context";
 import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
+import { standManagerOf } from "./ab/manager-run";
+import { retroToolsOf } from "./ab/retro-case";
 import { artifactFor, spawnRoleThread } from "./spawn-role";
 import { resolveSpawn } from "./spawns";
 import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
-import type { LoadResult } from "./profiles/load";
+import { loadProfilesFromSnapshot, type LoadResult, type ProfileFiles } from "./profiles/load";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
@@ -156,6 +158,14 @@ export function registerTools(context: EngineContext): void {
       const definition = source?.roles.get(role);
       return { tools: definition?.tools ?? [], skills: definition?.skills ?? [] };
     }
+    if (role === "ab-retro") {
+      const profiles = profilesOf(context);
+      const retro = profiles.ok ? profiles.roles.get("retro") : undefined;
+      return { tools: retro ? retroToolsOf(retro.tools) : [], skills: retro?.skills ?? [] };
+    }
+    if (role === "ab-grader") {
+      return { tools: store.abByRef("grader", config.thread.id) ? ["orch_ab_grade"] : [], skills: [] };
+    }
     if (typeof role === "string") {
       const runId = config.pluginMetadata.runId;
       const run = typeof runId === "string" ? store.getRun(runId) : undefined;
@@ -209,7 +219,10 @@ export function registerTools(context: EngineContext): void {
       if (manager.fixed_chain && manager.fixed_chain !== chainId) {
         return fail(`the chain is fixed by the user to "${manager.fixed_chain}"; start the run with it`);
       }
-      const profiles = profilesOf(context);
+      const standManager = standManagerOf(context, ctx.threadId);
+      const profiles = standManager
+        ? loadProfilesFromSnapshot(JSON.parse(standManager.payload.files) as ProfileFiles, standManager.payload.profile_version)
+        : profilesOf(context);
       if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
       const chain = profiles.chains.get(chainId);
       if (!chain) {
@@ -265,6 +278,11 @@ export function registerTools(context: EngineContext): void {
           environmentId: environment.id,
           branchName: environment.branchName,
         });
+        if (standManager) {
+          const { files: _files, started_at: _startedAt, ...abPayload } = standManager.payload;
+          store.recordEvent(run.id, "stand_event", { note: `A/B stand: manager ${abPayload.candidate} on ${abPayload.case} r${abPayload.repeat}`, markedBy: "ab" });
+          store.abPut({ id: `run:${run.id}`, kind: "role_run", ref: run.id, payload: { ...abPayload, base_sha: baseSha ?? abPayload.base_sha } });
+        }
         if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
         store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version, reason: triage });
         try {
@@ -493,6 +511,11 @@ export function registerTools(context: EngineContext): void {
           return fail(
             store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
           );
+        }
+        if (store.abByRef("role_run", run.id)) {
+          store.finishRun(run.id, "done");
+          store.recordEvent(run.id, "run_finished", { status: "done", reason: null, cause: "ab_stand" });
+          return succeed({ ok: true, stepId: step.id, artifactPath, problems: [] });
         }
         const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
         const problems: string[] = [];

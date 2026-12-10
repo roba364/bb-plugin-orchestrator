@@ -121,7 +121,7 @@ test("the clip starts one character above the limit", async () => {
 
 test("the clip does not cut a surrogate pair", async () => {
   const h = await activate();
-  await createTaskText(h, { title: "Emoji", description: "😀".repeat(LIMIT) });
+  await createTaskText(h, { title: "Emoji", description: `a${"😀".repeat(LIMIT)}` });
   expect((await h.runCli(["start", "OR-1"], LAUNCHER)).exitCode).toBe(0);
   const section = requirementsOf(managerPrompts(h)[0]!);
   expect(section).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);

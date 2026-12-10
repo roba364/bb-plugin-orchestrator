@@ -30,7 +30,7 @@ export function seedRetroRuns(context: EngineContext, bbProjectId: string, tag: 
   for (let index = 1; index <= SEEDED_RUNS; index += 1) {
     const run = store.createRun({
       taskKey: `ORT-SEED-${tag}-${index}`,
-      taskId: `ab-retro-${tag}-${index}`,
+      taskId: `0${sha256(`ab-retro-${tag}-${index}`).slice(0, 25).toUpperCase()}`,
       chain: "ab-retro-seed",
       state: "done",
       managerThreadId: `ab-retro-seed-${tag}`,

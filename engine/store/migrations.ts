@@ -181,6 +181,14 @@ export const ENGINE_MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS orch_retro_threads (
      thread_id TEXT PRIMARY KEY
    )`,
+  `CREATE TABLE IF NOT EXISTS orch_ab (
+     id TEXT PRIMARY KEY,
+     kind TEXT NOT NULL,
+     ref TEXT NOT NULL,
+     payload_json TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  "CREATE INDEX IF NOT EXISTS orch_ab_by_ref ON orch_ab (kind, ref)",
 ];
 
 export function migrateEngine(db: EngineDb): void {

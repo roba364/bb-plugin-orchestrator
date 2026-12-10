@@ -74,6 +74,31 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_steps ADD COLUMN artifact_sha256 TEXT",
   "ALTER TABLE orch_steps ADD COLUMN cached_input_tokens INTEGER",
   "ALTER TABLE orch_steps ADD COLUMN usage_at INTEGER",
+  "ALTER TABLE orch_steps ADD COLUMN handoff_attempts INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE orch_steps ADD COLUMN handoff_next_at INTEGER",
+  "ALTER TABLE orch_steps ADD COLUMN handoff_delivered_at INTEGER",
+  "ALTER TABLE orch_steps ADD COLUMN handoff_error TEXT",
+  `UPDATE orch_steps SET handoff_delivered_at = ended_at
+   WHERE status IN ('reported', 'failed') AND ended_at IS NOT NULL
+     AND NOT EXISTS (
+       SELECT 1 FROM orch_events e WHERE e.run_id = orch_steps.run_id AND e.kind = 'manager_notify_failed'
+     )`,
+  `CREATE TABLE IF NOT EXISTS orch_spawns (
+     id TEXT PRIMARY KEY,
+     run_id TEXT NOT NULL REFERENCES orch_runs(id),
+     role TEXT NOT NULL,
+     manager_thread_id TEXT NOT NULL,
+     thread_id TEXT,
+     state TEXT NOT NULL CHECK (state IN ('pending', 'bound', 'lost', 'conflict')),
+     resolve_attempts INTEGER NOT NULL DEFAULT 0,
+     note TEXT,
+     created_at INTEGER NOT NULL,
+     resolved_at INTEGER
+   )`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS orch_spawns_one_pending ON orch_spawns (run_id) WHERE state = 'pending'",
+  "ALTER TABLE orch_runs ADD COLUMN recovery_count INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE orch_runs ADD COLUMN attention_json TEXT",
+  "ALTER TABLE orch_managers ADD COLUMN replaced_by TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

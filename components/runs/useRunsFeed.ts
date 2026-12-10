@@ -99,3 +99,8 @@ export function useArtifact() {
   const rpc = useRpc<typeof engineRpcContract>();
   return React.useCallback((stepId: string) => rpc.call("orchGetArtifact", { stepId }), [rpc]);
 }
+
+export function useResumeRun() {
+  const rpc = useRpc<typeof engineRpcContract>();
+  return React.useCallback((runId: string) => rpc.call("orchResumeRun", { runId }), [rpc]);
+}

@@ -54,6 +54,8 @@ export function stubSdk(harness: Harness, firstThread = 1): void {
   let spawned = firstThread - 1;
   harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
   harness.sdk.stub("threads.send", () => ({}));
+  harness.sdk.stub("threads.list", () => []);
+  harness.sdk.stub("threads.experimental_listPluginMetadata", () => ({ threads: [] }));
   harness.sdk.stub("environments.experimental_create", ({ name }: { name: string }) => {
     const created = envFor(name);
     byId.set(created.id, created);
@@ -307,8 +309,14 @@ export async function driveToWorker(harness: Harness, runId: string, plan = plan
   }
 }
 
-export async function settle(harness: Harness, threadId: string, kind: "idle" | "failed", error = "boom") {
-  const thread = makeThreadResponse({ id: threadId });
+export async function settle(
+  harness: Harness,
+  threadId: string,
+  kind: "idle" | "failed",
+  error = "boom",
+  options: { parentThreadId?: string } = {},
+) {
+  const thread = makeThreadResponse({ id: threadId, ...(options.parentThreadId ? { parentThreadId: options.parentThreadId } : {}) });
   return kind === "idle"
     ? harness.emitThreadEvent("thread.idle", { thread, lastAssistantText: null })
     : harness.emitThreadEvent("thread.failed", { thread, error });

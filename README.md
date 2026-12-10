@@ -245,7 +245,8 @@ open and with the Refresh button.
 
 ## Runs tab
 
-The **Runs** panel (`/plugins/orchestrator/runs`) is read-only. The list shows the
+The **Runs** panel (`/plugins/orchestrator/runs`) only reads runs; its one action is
+**Retry** on a stuck run (see Manager delivery and recovery). The list shows the
 100 latest runs, newest first: task, chain, state, status, rework count and
 tokens. A run opens at `/plugins/orchestrator/runs/<runId>` as a timeline with one
 row per step (thread link, role settings, time, tokens, verdict, rework reason,
@@ -276,6 +277,39 @@ artifact) plus reworks, the pull request link and the manager thread link.
   seen, and catches up after a reconnect or when the card is opened again.
 - **Bundle check:** `npm run check:bundle` (after `bb plugin build .`) fails when a
   chunk name does not match `^chunks/[A-Za-z0-9_-]+\.js$`, which the host rejects.
+
+## Manager delivery and recovery
+
+The engine keeps a run moving when the Manager cannot be reached or is lost.
+
+- **Handoff delivery:** `orch_report` stores the report and the intent to tell the
+  Manager in one transaction. The message (`[orchestrator] <key> · <role> reported
+  ...` or `... ended without a report ...`) is rebuilt from the stored verdict, so
+  a reload loses nothing. A failed send is retried by the `orch-sweep` schedule
+  (every minute) after 1, 2, 5 and 15 minutes (`HANDOFF_BACKOFF_MS`), at most 5
+  attempts (`MAX_HANDOFF_ATTEMPTS`). A message is dropped as superseded when the run
+  has already moved on (another state, a newer step or a running role). The task
+  comment of a report is written once and never repeated by a redelivery.
+- **Spawn window:** `orch_spawn_role` writes a spawn intent (`orch_spawns`, one
+  pending per run) and seeds `pluginMetadata.spawnId` before `threads.spawn`. A
+  `thread.failed` / `thread.idle` event that arrives before the call returns is
+  matched to the intent by `spawnId` and settles the attempt as usual. If the
+  answer is lost (a reload, a thrown call), the sweep and a repeated command look
+  the thread up among the Manager's children by `spawnId`: one thread is adopted,
+  none frees the run for a retry, several block the run for review.
+- **Manager loss:** an active run without a running role whose Manager thread has
+  been in `error` for `MANAGER_GRACE_MS` (120 s) gets a new Manager thread in the
+  same checkout, with a recovery brief; the run keeps its id and the old Manager
+  is cut off by `manager_thread_id`. At most `MAX_MANAGER_RECOVERIES` (2)
+  replacements; a failed spawn counts. Recovery is held (nothing is replaced) for a
+  running role, a user stop, a pending question, a Manager that is not in `error`
+  and any state the engine cannot read.
+- **Owner action:** when the engine cannot go on, the run card shows a banner with
+  the reason and one **Retry** button, the run list shows `needs you`, and one
+  Needs you card is raised (`delivery_stalled`, `manager_lost`, `manager_idle`
+  after `MANAGER_IDLE_GRACE_MS`, 10 min). Retry calls `orchResumeRun`, which resets
+  the retry and replacement counters, clears the banner and sweeps the run.
+- **Constants:** the limits above are engine constants, not profile settings.
 
 ## Tracker
 

@@ -10,20 +10,12 @@ import {
   type TrackerTask,
 } from "./context";
 import { currentRef } from "./checkout";
+import { spawnManager } from "./manager-spawn";
 import { headOf } from "./scope";
 
 const TASK_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 const TITLE_LIMIT = 80;
 const USAGE = "usage: bb orchestrator start [--chain <id>] <TASK-KEY | EPIC-KEY | text>";
-
-const MANAGER_TOOLS = [
-  "orch_start_run",
-  "orch_next_task",
-  "orch_record_decisions",
-  "orch_spawn_role",
-  "orch_transition",
-  "orch_finish",
-];
 
 function refuse(message: string): PluginCliResult {
   return { exitCode: 1, stderr: message };
@@ -180,30 +172,16 @@ export async function runStart(
   const baseRef = await currentRef(checkout.path);
   if (!baseRef) return discard("the Manager checkout has no readable branch");
 
-  const prompt = [
-    manager.body,
-    "",
-    "## Task",
-    `Key: ${task.key}`,
-    `Title: ${task.title}`,
-    `Mode: ${epic ? "epic" : "task"}`,
-    `Chain: ${parsed.chainId ? `${parsed.chainId} (fixed by the user)` : "choose by triage"}`,
-    "",
-    "## Tools",
-    `${MANAGER_TOOLS.map((name) => `\`${name}\``).join(", ")} are available in this thread.`,
-  ].join("\n");
   let thread;
   try {
-    thread = await bb.sdk.threads.spawn({
+    thread = await spawnManager(context, {
+      role: manager,
       projectId,
       parentThreadId: ctx.threadId,
-      title: `Manager · ${task.key}`,
-      providerId: manager.providerId,
-      model: manager.model,
-      reasoningLevel: manager.reasoningLevel,
-      environment: { type: "reuse", environmentId: checkout.id },
-      prompt,
-      pluginMetadata: { role: "manager", taskKey: task.key },
+      checkoutEnvId: checkout.id,
+      task,
+      epic,
+      fixedChain: parsed.chainId,
     });
   } catch (error) {
     return discard(`could not start the Manager: ${reason(error)}`);

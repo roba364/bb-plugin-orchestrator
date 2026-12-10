@@ -131,7 +131,7 @@ test("old orch_managers rows stay readable after the epic migration", () => {
 test("steps created before the snapshot columns stay readable after migration", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
-  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 4).forEach((statement, index) => {
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.findIndex((statement) => statement.includes("artifact_text"))).forEach((statement, index) => {
     db.exec(statement);
     db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
   });
@@ -155,4 +155,69 @@ test("steps created before the snapshot columns stay readable after migration", 
     usage_at: null,
     input_tokens: null,
   });
+});
+
+function oldDb(cutoff: string) {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.findIndex((statement) => statement.includes(cutoff))).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  return db;
+}
+
+test("old steps and runs stay readable after the handoff migration", () => {
+  const db = oldDb("handoff_attempts");
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES ('run-ok', 'OR-1', 'research', 'scout', 'active', 'thr-1', 'env-1', 'proj_x', 'sha', 1),
+            ('run-lost', 'OR-2', 'research', 'scout', 'active', 'thr-2', 'env-2', 'proj_x', 'sha', 1)`,
+  ).run();
+  const insert = db.prepare(
+    `INSERT INTO orch_steps (id, run_id, role, thread_id, attempt, status, verdict_json, started_at, ended_at)
+     VALUES (?, ?, 'scout', ?, 1, ?, '{"status":"ok"}', 1, 2)`,
+  );
+  insert.run("step-reported", "run-ok", "thr-3", "reported");
+  insert.run("step-failed", "run-ok", "thr-4", "failed");
+  insert.run("step-undelivered", "run-lost", "thr-5", "reported");
+  db.prepare(
+    `INSERT INTO orch_steps (id, run_id, role, thread_id, attempt, status, started_at) VALUES ('step-running', 'run-ok', 'scout', 'thr-6', 2, 'running', 3)`,
+  ).run();
+  db.prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES ('run-lost', 2, 'manager_notify_failed', '{}')").run();
+  migrateEngine(db);
+  migrateEngine(db);
+  const store = createRunStore(db);
+  expect(store.getStep("step-reported")).toMatchObject({ handoff_attempts: 0, handoff_next_at: null, handoff_delivered_at: 2, handoff_error: null });
+  expect(store.getStep("step-failed")).toMatchObject({ handoff_delivered_at: 2 });
+  expect(store.getStep("step-undelivered")).toMatchObject({ handoff_attempts: 0, handoff_delivered_at: null });
+  expect(store.getStep("step-running")).toMatchObject({ handoff_delivered_at: null });
+  expect(store.getRun("run-ok")).toMatchObject({ recovery_count: 0, attention_json: null });
+  expect(store.listUndeliveredHandoffs().map((step) => step.id)).toEqual(["step-undelivered"]);
+});
+
+test("only one pending spawn per run", () => {
+  const db = new Database(":memory:");
+  migrateEngine(db);
+  const store = createRunStore(db);
+  const run = store.createRun({
+    taskKey: "OR-1",
+    chain: "research",
+    state: "scout",
+    managerThreadId: "thr-1",
+    worktreeEnvId: "env-1",
+    worktreePath: "/tmp/x",
+    worktreeBranch: "b",
+    projectId: "proj_x",
+    profileVersion: "sha",
+    profileSnapshot: "{}",
+  });
+  expect(store.createSpawn({ id: "s1", runId: run.id, role: "scout", managerThreadId: "thr-1" })).toBe(true);
+  expect(store.createSpawn({ id: "s2", runId: run.id, role: "scout", managerThreadId: "thr-1" })).toBe(false);
+  expect(store.pendingSpawns().map((spawn) => spawn.id)).toEqual(["s1"]);
+  const step = store.bindSpawn("s1", "thr-9");
+  expect(step).toMatchObject({ run_id: run.id, role: "scout", thread_id: "thr-9", status: "running" });
+  expect(store.bindSpawn("s1", "thr-9")).toBeNull();
+  expect(store.createSpawn({ id: "s3", runId: run.id, role: "scout", managerThreadId: "thr-1" })).toBe(true);
 });

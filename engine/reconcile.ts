@@ -1,13 +1,11 @@
 import type { EngineContext } from "./context";
 import { settleStep, type SettleCause } from "./settle";
+import { isMissing } from "./manager-recovery";
+import { resolveSpawns } from "./spawns";
+import { sweepRuns } from "./sweep";
 import { backfillUsage } from "./usage";
 
-function isMissing(error: unknown): boolean {
-  const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
-  return status === 404 || code === "thread_not_found";
-}
-
-export async function reconcileRunningSteps(context: EngineContext): Promise<void> {
+export async function settleRunningSteps(context: EngineContext): Promise<void> {
   for (const step of context.store.listRunningSteps()) {
     let cause: SettleCause;
     let error: string | null = null;
@@ -26,5 +24,15 @@ export async function reconcileRunningSteps(context: EngineContext): Promise<voi
     const run = context.store.getRun(step.run_id);
     if (run) await settleStep(context, run, step, cause, error);
   }
+}
+
+export async function sweepAll(context: EngineContext): Promise<void> {
+  await resolveSpawns(context);
+  await settleRunningSteps(context);
+  await sweepRuns(context);
+}
+
+export async function reconcileRunningSteps(context: EngineContext): Promise<void> {
+  await sweepAll(context);
   await backfillUsage(context);
 }

@@ -72,3 +72,7 @@ One Manager works through the whole epic, strictly one sub-task at a time, each 
 7. When `next` is null, report once: the sub-tasks and their outcome. Do not change the status of the epic; the user accepts it.
 
 Do not edit files in the worktree. Do not run a role's work yourself.
+
+## Recovery
+
+If your prompt has a `## Recovery` section, you replace a Manager that was lost in the middle of a run. Continue that run with the `Run:` id given there: never call `orch_start_run`, and do not start the task again. Read the step list, then act by `Allowed next` of the last step message (in the section or in the message that follows it), or spawn the role of the current `state` when no role is running. Act on a step message once; the plugin may send it again if the first delivery was not confirmed.

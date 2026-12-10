@@ -16,11 +16,13 @@ import {
   UNLINKED_PROJECT,
   type EngineContext,
 } from "./context";
+import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
+import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
-import { decide, describeAllowed, nextAfterReport } from "./transitions";
+import { decide, describeAllowed } from "./transitions";
 
 const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
@@ -160,7 +162,7 @@ export function registerTools(context: EngineContext): void {
     async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
       const unclean = await enforceManagerCheckout(context, ctx.threadId);
       if (unclean) return unclean;
-      const manager = store.getManager(ctx.threadId);
+      const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
       if (manager.epic === 1) {
         if (taskKey === manager.task_key) {
@@ -297,6 +299,24 @@ export function registerTools(context: EngineContext): void {
       const release = context.reserve(`run:${run.id}`);
       if (!release) return fail("another operation on this run is in progress");
       try {
+        const earlier = store.pendingSpawnForRun(run.id);
+        if (earlier) {
+          const outcome = await resolveSpawn(context, earlier);
+          if (outcome.kind === "bound") {
+            return succeed({
+              stepId: outcome.step.id,
+              role: outcome.step.role,
+              threadId: outcome.step.thread_id,
+              attempt: outcome.step.attempt,
+            });
+          }
+          if (outcome.kind === "conflict") return fail(`run blocked: ${outcome.reason}; the user was notified`);
+          if (outcome.kind === "unreadable") {
+            return fail(
+              `cannot verify whether the earlier start of ${earlier.role} created a thread (${outcome.reason}); retry in a minute`,
+            );
+          }
+        }
         const profiles = profilesOfRun(run);
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
         const role = profiles.roles.get(roleId);
@@ -311,11 +331,13 @@ export function registerTools(context: EngineContext): void {
             ).task
           : null;
         let spawned;
+        let intent;
         try {
           const environment = await awaitReadyEnvironment(
             bb,
             await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
           );
+          intent = beginSpawn(context, run, role.id);
           spawned = await bb.sdk.threads.spawn({
             projectId: run.project_id,
             parentThreadId: run.manager_thread_id,
@@ -343,13 +365,13 @@ export function registerTools(context: EngineContext): void {
               prUrl: run.pr_url,
             }),
             parentNotifications: "off",
-            pluginMetadata: { role: role.id, runId: run.id },
+            pluginMetadata: { role: role.id, runId: run.id, spawnId: intent.id },
           });
         } catch (error) {
           return fail(`could not start ${roleId}: ${reason(error)}`);
         }
-        const step = store.startStep(run.id, role.id, spawned.id);
-        store.recordEvent(run.id, "step_started", { role: role.id, threadId: spawned.id, attempt: step.attempt });
+        const step = adoptSpawn(context, intent, spawned.id);
+        if (!step) return fail(`could not register the step of ${roleId}; the run needs review`);
         return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
       } finally {
         release();
@@ -468,57 +490,52 @@ export function registerTools(context: EngineContext): void {
           );
         }
       }
-      if (!store.finishStep(step.id, checked, artifactPath, { text: artifactText, sha256: sha256(artifactText) })) {
-        return fail(
-          store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
-        );
-      }
-      if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
-      if (role.id === "shipper" && shipped.status === "ok") store.setPrUrl(run.id, shipped.pr_url!);
-      store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
-      const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
-      const problems: string[] = [];
-      const task = await findTask(context, run.task_key).catch(() => null);
+      const release = context.reserve(`handoff:${step.id}`);
+      if (!release) return fail("step already reported");
       try {
-        if (!task) throw new Error(`task ${run.task_key} not found`);
-        await tracker.call("createComment", {
-          taskId: task.id,
-          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
-            shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
-          }`,
-          notify: false,
-        });
-      } catch (error) {
-        store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
-        problems.push(`comment failed: ${reason(error)}`);
-      }
-      if (role.id === "watcher" && checked.status === "stuck") {
-        const blockedNote = await blockedByWatcher(run, checked.summary);
-        if (blockedNote) problems.push(blockedNote);
+        if (
+          !store.acceptReport({
+            stepId: step.id,
+            runId: run.id,
+            verdict: checked,
+            artifactPath,
+            artifact: { text: artifactText, sha256: sha256(artifactText) },
+            planSha: role.id === "planner" && checked.status === "ok" ? sha256(artifactText) : undefined,
+            prUrl: role.id === "shipper" && shipped.status === "ok" ? shipped.pr_url! : undefined,
+            status: checked.status,
+          })
+        ) {
+          return fail(
+            store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
+          );
+        }
+        const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
+        const problems: string[] = [];
+        const task = await findTask(context, run.task_key).catch(() => null);
+        try {
+          if (!task) throw new Error(`task ${run.task_key} not found`);
+          await tracker.call("createComment", {
+            taskId: task.id,
+            body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
+              shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
+            }`,
+            notify: false,
+          });
+        } catch (error) {
+          store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
+          problems.push(`comment failed: ${reason(error)}`);
+        }
+        if (role.id === "watcher" && checked.status === "stuck") {
+          const blockedNote = await blockedByWatcher(run, checked.summary);
+          if (blockedNote) problems.push(blockedNote);
+          return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+        }
+        const notified = await attemptHandoff(context, step.id);
+        if (notified) problems.push(notified);
         return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+      } finally {
+        release();
       }
-      const allowed = chain
-        ? nextAfterReport(
-            role.longLived
-              ? {
-                  ...chain,
-                  transitions: {
-                    ...chain.transitions,
-                    [run.state]: (chain.transitions[run.state] ?? []).filter((to) => to !== "done"),
-                  },
-                }
-              : chain,
-            run.state,
-            checked.status,
-          )
-        : "";
-      const notified = await notifyManager(
-        context,
-        run,
-        `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed}`,
-      );
-      if (notified) problems.push(notified);
-      return succeed({ ok: true, stepId: step.id, artifactPath, problems });
     },
   });
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 
 const excludedDirs = new Set([".git", "node_modules", "dist", "docs", "test"]);
-const removedIntegrations = /graph[-_ ]?studio|graphstudio|graph_studio|chief_(handoff|roster|project_chief)|ensure(Project)?Chief|\bhandoff\b/i;
+const removedIntegrations = /graph[-_ ]?studio|graphstudio|graph_studio|chief_(handoff|roster|project_chief)|ensure(Project)?Chief/i;
 
 function sourceFiles(directory = "."): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

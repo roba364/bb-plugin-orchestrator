@@ -36,7 +36,7 @@ export function registerEpicTools(context: EngineContext): void {
     async execute({ epicKey }, ctx) {
       const unclean = await enforceManagerCheckout(context, ctx.threadId);
       if (unclean) return unclean;
-      const manager = store.getManager(ctx.threadId);
+      const manager = store.getActingManager(ctx.threadId);
       if (!manager || manager.epic !== 1 || manager.task_key !== epicKey) {
         return fail(`this thread is not the epic Manager of ${epicKey}`);
       }
@@ -62,8 +62,8 @@ export function registerEpicTools(context: EngineContext): void {
     async execute({ taskKey, decisions }, ctx) {
       const unclean = await enforceManagerCheckout(context, ctx.threadId);
       if (unclean) return unclean;
-      const manager = store.getManager(ctx.threadId);
-      if (!manager) return fail("this thread is not a Manager");
+      const manager = store.getActingManager(ctx.threadId);
+      if (!manager) return fail("this thread is not the Manager");
       if (taskKey !== manager.task_key) {
         const children = manager.epic === 1 ? await epicChildren(context, manager.task_key) : null;
         if (!children?.some((child) => child.key === taskKey)) {

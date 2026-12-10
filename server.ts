@@ -3361,6 +3361,7 @@ export default async function plugin(bb: BbPluginApi) {
     async run(argv, ctx) {
       if (argv[0] === "task") return await tracker.cli.run(argv, ctx);
       if (argv[0] === "start") return await engine.start(argv.slice(1), ctx);
+      if (argv[0] === "mark") return await engine.mark(argv.slice(1));
       const [command, ...rest] = argv;
       const parsed = parseArgv(rest);
       const json = has(parsed, "json");

@@ -24,3 +24,5 @@ export function parseEvents(events: EventRow[]): ParsedEvent[] {
     payload: JSON.parse(event.payload_json) as Record<string, unknown>,
   }));
 }
+
+export const RETRO_TOOLS = ["orch_metrics", "orch_run_case"];

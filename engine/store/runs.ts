@@ -810,7 +810,7 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       .prepare(
         `SELECT * FROM orch_runs
          WHERE id IN (${marks}) AND pr_url IS NOT NULL AND status IN ('done', 'blocked', 'failed')
-           AND NOT EXISTS (SELECT 1 FROM orch_ci_snapshots s WHERE s.run_id = orch_runs.id)
+           AND NOT EXISTS (SELECT 1 FROM orch_ci_snapshots s WHERE s.run_id = orch_runs.id AND s.ok = 1)
          ORDER BY created_at, rowid`,
       )
       .all(...runIds) as RunRow[];

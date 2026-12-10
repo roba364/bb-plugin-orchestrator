@@ -100,7 +100,7 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
 }
 
-function ciOf(bundle: RunBundle): CiStat | null {
+export function ciStatOf(bundle: Pick<RunBundle, "ci">): CiStat | null {
   if (!bundle.ci?.ok) return null;
   const completed = bundle.ci.runs.filter((entry) => entry.status === "completed");
   const failed = completed.filter((entry) => FAILED_CONCLUSIONS.has(entry.conclusion ?? "")).length;
@@ -206,7 +206,7 @@ function summarize(bundles: RunBundle[], roleFilter: string[] | undefined): Summ
     waits.handoffMs += timing.waits.handoffMs;
     waits.mergeWaitMs += timing.waits.mergeWaitMs ?? 0;
     if (bundle.run.pr_url) {
-      const ci = ciOf(bundle);
+      const ci = ciStatOf(bundle);
       prRuns.push({ runId: bundle.run.id, taskKey: bundle.run.task_key, pushes: 1 + bundle.run.fix_pushes, ci });
       if (ci) ciStats.push(ci);
       else ciUnknownRuns.push(bundle.run.id);

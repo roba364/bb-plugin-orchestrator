@@ -21,6 +21,7 @@ import {
 import { attemptHandoff } from "./handoff";
 import { MANAGER_TOOLS } from "./manager-spawn";
 import { notifyManager } from "./notify";
+import { RETRO_TOOLS } from "./retro/types";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
@@ -159,6 +160,7 @@ export function registerTools(context: EngineContext): void {
   bb.agents.configure((config) => {
     const role = config.pluginMetadata.role;
     if (role === "manager") return { tools: MANAGER_TOOLS, skills: [] };
+    if (role === "retro") return { tools: RETRO_TOOLS, skills: [] };
     if (typeof role === "string") {
       const runId = config.pluginMetadata.runId;
       const run = typeof runId === "string" ? store.getRun(runId) : undefined;

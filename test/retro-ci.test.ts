@@ -157,3 +157,18 @@ test("a run blocked with a PR also gets its CI runs read", async () => {
   const [bundle] = await bundlesOf(harness);
   expect(buildMetrics({ bundles: [bundle!], ...WIDE }).prs.runs[0]!.ci).toMatchObject({ completed: 5, failedShare: 0.2 });
 });
+
+import { enrollRetroThread, RETRO_CTX } from "./support/retro-thread";
+import { tool } from "./support/engine-harness";
+
+test("metrics read the CI runs that were missing at the end of the run", async () => {
+  const harness = await activate();
+  gh.failRuns();
+  const runId = await mergedRun(harness);
+  gh.failRuns(false);
+  gh.ciRuns(FIVE);
+  enrollRetroThread();
+  const result = JSON.parse((await tool(harness, "orch_metrics", { from: 0, to: Date.now() + 1 }, RETRO_CTX)).text);
+  expect(result.prs.runs[0]).toMatchObject({ runId, ci: { completed: 5, failedShare: 0.2 } });
+  expect(result.prs.ciUnknownRuns).toEqual([]);
+});

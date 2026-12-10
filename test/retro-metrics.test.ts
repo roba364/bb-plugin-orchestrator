@@ -161,13 +161,45 @@ test("role and chain filters narrow the output", async () => {
   expect(worker.roles.map((entry) => entry.role)).toEqual(["worker"]);
 });
 
-test("pushes count the accepted ship reports and CI is unknown without a snapshot", async () => {
+test("pushes count the accepted ship reports and CI comes from the snapshot taken at the end of the run", async () => {
   const result = await metrics();
   expect(result.prs.pushesSource).toBe("accepted ship reports");
-  expect(result.prs.runs.find((entry) => entry.runId === feed().merged)).toMatchObject({ pushes: 1, ci: null });
   expect(result.prs.runs).toHaveLength(2);
-  expect(result.prs.ciUnknownRuns).toContain(feed().merged);
-  expect(result.prs.ciUnknownRuns).toHaveLength(2);
+  expect(result.prs.runs.find((entry) => entry.runId === feed().merged)).toMatchObject({ pushes: 1, ci: { completed: 0, failedShare: null } });
+  expect(result.prs.ciUnknownRuns).toEqual([]);
   expect(result.prs.pushes).toBe(2);
-  expect(result.prs.ci).toBeNull();
+  expect(result.prs.ci).toMatchObject({ completed: 0, failedShare: null, cancelledShare: null });
+});
+
+import { toolNames, tool } from "./support/engine-harness";
+import { enrollRetroThread, RETRO_CTX } from "./support/retro-thread";
+
+test("only the retro thread can read metrics, and only a retro role sees the tools", async () => {
+  const f = feed();
+  const anyone = await tool(f.harness, "orch_metrics", {});
+  expect(anyone.isError).toBe(true);
+  expect(anyone.text).toContain("retro");
+  const caseRefused = await tool(f.harness, "orch_run_case", { runId: f.merged });
+  expect(caseRefused.isError).toBe(true);
+  enrollRetroThread();
+  const allowed = await tool(f.harness, "orch_metrics", { from: 0, to: Number.MAX_SAFE_INTEGER }, RETRO_CTX);
+  expect(allowed.isError, allowed.text).toBe(false);
+  const parsed = JSON.parse(allowed.text);
+  expect(parsed.window.basis).toBe("orch_runs.created_at, from inclusive, to exclusive");
+  expect(parsed.roles.find((entry: any) => entry.role === "worker")).toMatchObject({ observations: 6, reworkShare: 0.5 });
+  expect(await toolNames(f.harness, { role: "retro" })).toEqual(["orch_metrics", "orch_run_case"]);
+  expect(await toolNames(f.harness, { role: "manager" })).not.toContain("orch_metrics");
+  expect(await toolNames(f.harness, { role: "worker", runId: f.merged })).not.toContain("orch_metrics");
+  expect(await toolNames(f.harness, {})).toEqual([]);
+  const missing = await tool(f.harness, "orch_run_case", { runId: "no-such-run" }, RETRO_CTX);
+  expect(missing.isError).toBe(true);
+});
+
+test("the default window is the last thirty days", async () => {
+  const f = feed();
+  enrollRetroThread();
+  const before = Date.now();
+  const result = JSON.parse((await tool(f.harness, "orch_metrics", {}, RETRO_CTX)).text);
+  expect(result.window.to).toBeGreaterThanOrEqual(before);
+  expect(result.window.to - result.window.from).toBe(30 * 24 * HOUR);
 });

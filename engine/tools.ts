@@ -16,11 +16,12 @@ import {
   UNLINKED_PROJECT,
   type EngineContext,
 } from "./context";
+import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
-import { decide, describeAllowed, nextAfterReport } from "./transitions";
+import { decide, describeAllowed } from "./transitions";
 
 const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
@@ -468,57 +469,52 @@ export function registerTools(context: EngineContext): void {
           );
         }
       }
-      if (!store.finishStep(step.id, checked, artifactPath, { text: artifactText, sha256: sha256(artifactText) })) {
-        return fail(
-          store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
-        );
-      }
-      if (role.id === "planner" && checked.status === "ok") store.setPlanSha(run.id, sha256(artifactText));
-      if (role.id === "shipper" && shipped.status === "ok") store.setPrUrl(run.id, shipped.pr_url!);
-      store.recordEvent(run.id, "step_reported", { stepId: step.id, status: checked.status });
-      const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
-      const problems: string[] = [];
-      const task = await findTask(context, run.task_key).catch(() => null);
+      const release = context.reserve(`handoff:${step.id}`);
+      if (!release) return fail("step already reported");
       try {
-        if (!task) throw new Error(`task ${run.task_key} not found`);
-        await tracker.call("createComment", {
-          taskId: task.id,
-          body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
-            shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
-          }`,
-          notify: false,
-        });
-      } catch (error) {
-        store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
-        problems.push(`comment failed: ${reason(error)}`);
-      }
-      if (role.id === "watcher" && checked.status === "stuck") {
-        const blockedNote = await blockedByWatcher(run, checked.summary);
-        if (blockedNote) problems.push(blockedNote);
+        if (
+          !store.acceptReport({
+            stepId: step.id,
+            runId: run.id,
+            verdict: checked,
+            artifactPath,
+            artifact: { text: artifactText, sha256: sha256(artifactText) },
+            planSha: role.id === "planner" && checked.status === "ok" ? sha256(artifactText) : undefined,
+            prUrl: role.id === "shipper" && shipped.status === "ok" ? shipped.pr_url! : undefined,
+            status: checked.status,
+          })
+        ) {
+          return fail(
+            store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
+          );
+        }
+        const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
+        const problems: string[] = [];
+        const task = await findTask(context, run.task_key).catch(() => null);
+        try {
+          if (!task) throw new Error(`task ${run.task_key} not found`);
+          await tracker.call("createComment", {
+            taskId: task.id,
+            body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
+              shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
+            }`,
+            notify: false,
+          });
+        } catch (error) {
+          store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
+          problems.push(`comment failed: ${reason(error)}`);
+        }
+        if (role.id === "watcher" && checked.status === "stuck") {
+          const blockedNote = await blockedByWatcher(run, checked.summary);
+          if (blockedNote) problems.push(blockedNote);
+          return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+        }
+        const notified = await attemptHandoff(context, step.id);
+        if (notified) problems.push(notified);
         return succeed({ ok: true, stepId: step.id, artifactPath, problems });
+      } finally {
+        release();
       }
-      const allowed = chain
-        ? nextAfterReport(
-            role.longLived
-              ? {
-                  ...chain,
-                  transitions: {
-                    ...chain.transitions,
-                    [run.state]: (chain.transitions[run.state] ?? []).filter((to) => to !== "done"),
-                  },
-                }
-              : chain,
-            run.state,
-            checked.status,
-          )
-        : "";
-      const notified = await notifyManager(
-        context,
-        run,
-        `[orchestrator] ${run.task_key} · ${role.id} reported ${checked.status}\n${checked.summary}\n${location}\nAllowed next: ${allowed}`,
-      );
-      if (notified) problems.push(notified);
-      return succeed({ ok: true, stepId: step.id, artifactPath, problems });
     },
   });
 

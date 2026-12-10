@@ -4,7 +4,7 @@ import { createReservations, type EngineContext, type NeedsYouInput, type Tracke
 import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
-import { reconcileRunningSteps } from "./reconcile";
+import { reconcileRunningSteps, sweepAll } from "./reconcile";
 import { registerRpc } from "./rpc";
 import { migrateEngine } from "./store/migrations";
 import { createRunStore } from "./store/runs";
@@ -35,6 +35,7 @@ export function registerEngine(
   registerEpicTools(context);
   registerRpc(context);
   registerEvents(context);
+  bb.background.schedule("orch-sweep", "* * * * *", () => sweepAll(context));
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
   bb.background.service("orch-pr-watch", { start: createPrWatcher(context).start });
   return {

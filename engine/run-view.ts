@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import { HANDOFF_OWNER_ACTION, MAX_HANDOFF_ATTEMPTS } from "./handoff";
 import type { LoadResult } from "./profiles/load";
 import type { EventRow, RunRow, StepRow } from "./store/runs";
 import { sumUsage } from "./usage";
@@ -83,6 +84,29 @@ export function stepUsage(step: StepRow) {
   };
 }
 
+export type DeliveryView = {
+  state: "ok" | "retrying" | "stalled";
+  attempts: number;
+  lastError: string | null;
+  nextAttemptAt: number | null;
+  ownerAction: string | null;
+};
+
+export function deliveryOf(steps: StepRow[]): DeliveryView {
+  const pending = steps.filter((step) => step.status !== "running" && step.handoff_delivered_at === null).at(-1);
+  if (!pending || (pending.handoff_attempts === 0 && pending.handoff_error === null)) {
+    return { state: "ok", attempts: 0, lastError: null, nextAttemptAt: null, ownerAction: null };
+  }
+  const stalled = pending.handoff_attempts >= MAX_HANDOFF_ATTEMPTS;
+  return {
+    state: stalled ? "stalled" : "retrying",
+    attempts: pending.handoff_attempts,
+    lastError: pending.handoff_error,
+    nextAttemptAt: stalled ? null : pending.handoff_next_at,
+    ownerAction: stalled ? HANDOFF_OWNER_ACTION : null,
+  };
+}
+
 export type RunViewInput = {
   run: RunRow;
   steps: StepRow[];
@@ -112,6 +136,7 @@ export function buildRunView({ run, steps, events, reworks, profiles, title }: R
     createdAt: run.created_at,
     finishedAt: run.finished_at,
     usage: sumUsage(steps),
+    delivery: deliveryOf(steps),
     history: historyOf(steps),
     reworks: reworks.map(({ loop, count }) => ({ loop, count, max })),
     steps: steps.map((step) => {

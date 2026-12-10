@@ -36,6 +36,13 @@ const runViewSchema = z.object({
   createdAt: z.number(),
   finishedAt: z.number().nullable(),
   usage: usageSumSchema,
+  delivery: z.object({
+    state: z.enum(["ok", "retrying", "stalled"]),
+    attempts: z.number(),
+    lastError: z.string().nullable(),
+    nextAttemptAt: z.number().nullable(),
+    ownerAction: z.string().nullable(),
+  }),
   history: z.object({ limited: z.boolean(), note: z.string().nullable() }),
   reworks: z.array(z.object({ loop: z.string(), count: z.number(), max: z.number().nullable() })),
   steps: z.array(

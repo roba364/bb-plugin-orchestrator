@@ -10,7 +10,7 @@ const mermaid = vi.hoisted(() => ({
   render: vi.fn(async (_id: string, text: string) => ({ svg: `<svg data-diagram="${text.length}"></svg>` })),
 }));
 
-vi.mock("mermaid", () => ({ default: mermaid }));
+vi.mock("../components/profiles/mermaidLoader", () => ({ default: mermaid }));
 
 import { loadProfiles } from "../engine/profiles/load";
 import { profilesView } from "../engine/profiles/view";

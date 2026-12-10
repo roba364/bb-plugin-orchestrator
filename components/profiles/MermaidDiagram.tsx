@@ -9,7 +9,7 @@ export function MermaidDiagram({ chainId, text }: { chainId: string; text: strin
   React.useEffect(() => {
     let cancelled = false;
     setRendered(null);
-    import("mermaid")
+    import("./mermaidLoader")
       .then(async ({ default: mermaid }) => {
         mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
         const { svg } = await mermaid.render(`diagram-${domId}`, text);

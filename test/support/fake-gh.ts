@@ -20,6 +20,8 @@ export type FakePr = {
   headRefOid: string;
   statusCheckRollup: Record<string, unknown>[];
   isDraft?: boolean;
+  title?: string;
+  body?: string;
   mergeable?: string;
   mergeStateStatus?: string;
   reviewDecision?: string | null;

@@ -397,9 +397,18 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     return db.prepare("SELECT * FROM orch_gates WHERE id = ?").get(id) as GateRow | undefined;
   }
 
-  function latestGate(runId: string): GateRow | undefined {
+  function latestGate(runId: string, command?: string): GateRow | undefined {
     return db
-      .prepare("SELECT * FROM orch_gates WHERE run_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
+      .prepare(
+        `SELECT * FROM orch_gates WHERE run_id = ? AND (? IS NULL OR command = ?)
+         ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+      )
+      .get(runId, command ?? null, command ?? null) as GateRow | undefined;
+  }
+
+  function firstGate(runId: string): GateRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_gates WHERE run_id = ? ORDER BY started_at, rowid LIMIT 1")
       .get(runId) as GateRow | undefined;
   }
 
@@ -744,6 +753,7 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     finishGate,
     getGate,
     latestGate,
+    firstGate,
     gateFor,
     runningGate,
     markLostGates,

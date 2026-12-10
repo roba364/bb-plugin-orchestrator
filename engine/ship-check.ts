@@ -76,7 +76,7 @@ export async function checkShipReport(
 ): Promise<ShipCheck> {
   const head = await headOf(dir);
   if (!head) return { ok: false, message: "cannot read HEAD of the worktree" };
-  const problem = describeGate(store.latestGate(run.id), head);
+  const problem = describeGate(store.latestGate(run.id, store.firstGate(run.id)?.command), head);
   if (problem) return { ok: false, message: problem };
   let dirty: string[];
   try {
@@ -103,7 +103,7 @@ export async function checkShipReport(
 export async function checkGateFailed(store: RunStore, run: RunRow, dir: string): Promise<ShipCheck> {
   const head = await headOf(dir);
   if (!head) return { ok: false, message: "cannot read HEAD of the worktree" };
-  const gate = store.latestGate(run.id);
+  const gate = store.latestGate(run.id, store.firstGate(run.id)?.command);
   if (!gate) {
     return { ok: false, message: `no gate has run for HEAD ${head.slice(0, 7)}: nothing confirms gate_failed; run orch_gate` };
   }

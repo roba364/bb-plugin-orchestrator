@@ -77,7 +77,7 @@ test("one round of watcher findings is exactly one push", async () => {
   expect(gh.calls().some((call) => call.includes("edit"))).toBe(false);
 });
 
-test("a second push in one round is not accepted", async () => {
+test("a second push in one round is not counted and its report is refused", async () => {
   const harness = await activate();
   const { runId, watcher } = await openPullRequest(harness);
   await reportRole(harness, watcher, "watcher", { status: "fix", summary: "fix", findings: FINDINGS });

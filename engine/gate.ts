@@ -6,7 +6,15 @@ import { headOf } from "./scope";
 import { dirtyPaths } from "./ship-check";
 import type { GateRow, RunRow } from "./store/runs";
 
-export const limits = { waitMs: 50_000, timeoutMs: 30 * 60_000 };
+export type GateLimits = { waitMs: number; timeoutMs: number };
+
+const DEFAULT_LIMITS: GateLimits = { waitMs: 50_000, timeoutMs: 30 * 60_000 };
+
+const KILL_GRACE_MS = 500;
+
+export function gateLimits(): GateLimits {
+  return DEFAULT_LIMITS;
+}
 
 const TAIL_BYTES = 8 * 1024;
 
@@ -34,7 +42,7 @@ function answer(row: GateRow, reused = false): GateAnswer {
   };
 }
 
-function launch(context: EngineContext, run: RunRow, gate: GateRow, cwd: string): Promise<void> {
+function launch(context: EngineContext, run: RunRow, gate: GateRow, cwd: string, limits: GateLimits): Promise<void> {
   const { store } = context;
   return new Promise<void>((resolve) => {
     let tail = "";
@@ -53,6 +61,11 @@ function launch(context: EngineContext, run: RunRow, gate: GateRow, cwd: string)
       } catch {
         child.kill("SIGKILL");
       }
+      setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle(null, `timeout after ${limits.timeoutMs} ms`);
+      }, KILL_GRACE_MS);
     }, limits.timeoutMs);
     const settle = (code: number | null, extra: string) => {
       if (settled) return;
@@ -69,7 +82,12 @@ function launch(context: EngineContext, run: RunRow, gate: GateRow, cwd: string)
             exitCode: code,
           });
         }
-      } catch {
+      } catch (error) {
+        try {
+          store.recordEvent(run.id, "gate_finish_failed", { gateId: gate.id, error: String(error) });
+        } catch {
+          context.bb.log.error(`gate ${gate.id} could not be recorded: ${String(error)}`);
+        }
       }
       resolve();
     };
@@ -78,7 +96,7 @@ function launch(context: EngineContext, run: RunRow, gate: GateRow, cwd: string)
   });
 }
 
-async function waitFor(context: EngineContext, gateId: string): Promise<GateRow> {
+async function waitFor(context: EngineContext, gateId: string, limits: GateLimits): Promise<GateRow> {
   const pending = inflight.get(gateId);
   if (pending) {
     let timer: NodeJS.Timeout | undefined;
@@ -98,11 +116,12 @@ export async function runGate(
   run: RunRow,
   cwd: string,
   command: string | undefined,
+  limits: GateLimits,
 ): Promise<GateResult> {
   const { store } = context;
   const running = store.runningGate(run.id);
   if (command === undefined) {
-    if (running) return { ok: true, gate: answer(await waitFor(context, running.id)) };
+    if (running) return { ok: true, gate: answer(await waitFor(context, running.id, limits)) };
     const latest = store.latestGate(run.id);
     if (!latest) return { ok: false, message: "no gate has run yet; call orch_gate with the check command of the repository" };
     return { ok: true, gate: answer(latest) };
@@ -113,11 +132,18 @@ export async function runGate(
   if (!head) return { ok: false, message: "cannot read HEAD of the worktree" };
   if (running) {
     if (running.command === trimmed && running.head === head) {
-      return { ok: true, gate: answer(await waitFor(context, running.id)) };
+      return { ok: true, gate: answer(await waitFor(context, running.id, limits)) };
     }
     return {
       ok: false,
       message: `a gate is already running (${running.command} on ${running.head.slice(0, 7)}); poll it with orch_gate without a command`,
+    };
+  }
+  const pinned = store.firstGate(run.id)?.command;
+  if (pinned !== undefined && pinned !== trimmed) {
+    return {
+      ok: false,
+      message: `the gate command of this run is fixed by its first gate: ${pinned}; run that command (you sent ${trimmed})`,
     };
   }
   const green = store.gateFor(run.id, head, trimmed);
@@ -149,7 +175,7 @@ export async function runGate(
     return { ok: false, message: "a gate is already running; poll it with orch_gate without a command" };
   }
   store.recordEvent(run.id, "gate_started", { gateId: gate.id, head, command: trimmed });
-  const promise = launch(context, run, gate, cwd).finally(() => inflight.delete(gate.id));
+  const promise = launch(context, run, gate, cwd, limits).finally(() => inflight.delete(gate.id));
   inflight.set(gate.id, promise);
-  return { ok: true, gate: answer(await waitFor(context, gate.id)) };
+  return { ok: true, gate: answer(await waitFor(context, gate.id, limits)) };
 }

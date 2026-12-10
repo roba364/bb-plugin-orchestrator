@@ -1,9 +1,15 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import { limits } from "../engine/gate";
+const limits = vi.hoisted(() => ({ waitMs: 5_000, timeoutMs: 30_000 }));
+
+vi.mock("../engine/gate", async (original) => ({
+  ...(await original<typeof import("../engine/gate")>()),
+  gateLimits: () => limits,
+}));
+
 import {
   activate,
   comments,
@@ -12,6 +18,7 @@ import {
   gateTool,
   getRun,
   git,
+  host,
   origin,
   reportRole,
   ship,
@@ -35,8 +42,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  limits.waitMs = 50_000;
-  limits.timeoutMs = 30 * 60_000;
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -60,6 +65,11 @@ function scratchDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "orch-gate-"));
   scratch.push(dir);
   return dir;
+}
+
+function flagGate() {
+  const flag = join(scratchDir(), "ok");
+  return { command: `test -f ${flag}`, pass: () => writeFileSync(flag, "") };
 }
 
 const OK = { status: "ok", summary: "pushed", pr_url: "https://github.com/acme/widgets/pull/7" };
@@ -96,9 +106,11 @@ test("an ok report is refused without a green gate at HEAD", async () => {
   };
   git("push", "-q", "origin", "HEAD");
   await refused("no gate");
-  await ship(harness, shipper, { command: RED, push: true });
+  const flagged = flagGate();
+  await ship(harness, shipper, { command: flagged.command, push: true });
   await refused("red");
-  await ship(harness, shipper);
+  flagged.pass();
+  await ship(harness, shipper, { command: flagged.command });
   git("commit", "-q", "--allow-empty", "-m", "more");
   git("push", "-q", "origin", "HEAD");
   await refused("ran on");
@@ -211,6 +223,8 @@ test("a long gate answers running and is polled", async () => {
   const other = await gateTool(harness, shipper, "true");
   expect(other.isError).toBe(true);
   expect(other.text).toContain("already running");
+  const same = await gateTool(harness, shipper, command);
+  expect(same.gate).toMatchObject({ state: "running", gateId: first.gate!.gateId });
   let last = await gateTool(harness, shipper);
   for (let attempt = 0; last.gate?.state === "running" && attempt < 100; attempt += 1) {
     await tick();
@@ -284,4 +298,51 @@ test("the fourth gate_failed return to the worker blocks the run by max_rework",
   expect(blocked.isError).toBe(true);
   expect(blocked.text).toContain("passed 3 reworks");
   expect((await getRun(harness, runId)).status).toBe("blocked");
+});
+
+test("a gate whose descendant keeps the output open is red after the timeout and frees the run", async () => {
+  limits.timeoutMs = 150;
+  const harness = await activate();
+  const { shipper } = await atShipper(harness);
+  const command = `node -e "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); setTimeout(() => {}, 6000)"`;
+  const started = Date.now();
+  const answered = await gateTool(harness, shipper, command);
+  expect(Date.now() - started).toBeLessThan(4_000);
+  expect(answered.gate).toMatchObject({ state: "red" });
+  expect(answered.gate!.tail).toContain("timeout");
+  const next = await gateTool(harness, shipper, command);
+  expect(next.isError).toBe(false);
+  expect(next.gate).toMatchObject({ state: "red" });
+  expect(next.gate!.gateId).not.toBe(answered.gate!.gateId);
+});
+
+test("the gate command is fixed by the first gate of the run", async () => {
+  const harness = await activate();
+  const { runId, shipper } = await atShipper(harness);
+  const flagged = flagGate();
+  expect((await gateTool(harness, shipper, flagged.command)).gate).toMatchObject({ state: "red" });
+  const changed = await gateTool(harness, shipper, "true");
+  expect(changed.isError).toBe(true);
+  expect(changed.text).toContain(flagged.command);
+  expect(changed.text).toContain("fixed");
+  git("push", "-q", "origin", "HEAD");
+  const refused = await reportRole(harness, shipper, "shipper", OK, "OR-1", { prepared: false });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain("red");
+  expect((await getRun(harness, runId)).gate).toMatchObject({ command: flagged.command, state: "red" });
+});
+
+test("a red gate of another command does not block an ok report", async () => {
+  const harness = await activate();
+  const { runId, shipper } = await atShipper(harness);
+  await ship(harness, shipper);
+  const head = git("rev-parse", "HEAD").trim();
+  host!.bb.storage
+    .database()
+    .prepare(
+      "INSERT INTO orch_gates (id, run_id, head, command, state, exit_code, tail, started_at, ended_at) VALUES ('other', ?, ?, 'exit 9', 'red', 9, 'x', ?, ?)",
+    )
+    .run(runId, head, Date.now() + 1_000, Date.now() + 1_000);
+  const accepted = await reportRole(harness, shipper, "shipper", OK, "OR-1", { prepared: false });
+  expect(accepted.isError).toBe(false);
 });

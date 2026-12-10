@@ -22,7 +22,7 @@ import { attemptHandoff } from "./handoff";
 import { MANAGER_TOOLS } from "./manager-spawn";
 import { notifyManager } from "./notify";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
-import { runGate } from "./gate";
+import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
@@ -600,7 +600,7 @@ export function registerTools(context: EngineContext): void {
         return fail(`cannot read the worktree: ${reason(error)}`);
       }
       if (!path) return fail("the worktree has no path");
-      const result = await runGate(context, run, path, command);
+      const result = await runGate(context, run, path, command, gateLimits());
       return result.ok ? succeed(result.gate) : fail(result.message);
     },
   });

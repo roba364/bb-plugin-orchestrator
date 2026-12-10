@@ -1,47 +1,119 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-import { profilesOf, type EngineContext } from "./context";
+import { findTask, profilesOf, profilesOfRun, type EngineContext } from "./context";
 import { profilesView, profilesViewSchema } from "./profiles/view";
+import { artifactView, buildRunSummary, buildRunView, type ArtifactAvailability } from "./run-view";
 
 const json = z.json();
+
+const nullableCount = z.number().nullable();
+
+const availabilitySchema = z.enum(["stored", "path_only", "overwritten"]);
+
+const usageSumSchema = z.object({
+  inputTokens: nullableCount,
+  outputTokens: nullableCount,
+  cachedInputTokens: nullableCount,
+  knownSteps: z.number(),
+  unknownSteps: z.number(),
+});
+
+const runViewSchema = z.object({
+  id: z.string(),
+  taskKey: z.string(),
+  taskTitle: z.string().nullable(),
+  chain: z.string(),
+  state: z.string(),
+  status: z.string(),
+  managerThreadId: z.string(),
+  worktreeEnvironmentId: z.string(),
+  worktreePath: z.string().nullable(),
+  worktreeBranch: z.string().nullable(),
+  profileVersion: z.string(),
+  prUrl: z.string().nullable(),
+  mergedAt: z.number().nullable(),
+  createdAt: z.number(),
+  finishedAt: z.number().nullable(),
+  usage: usageSumSchema,
+  history: z.object({ limited: z.boolean(), note: z.string().nullable() }),
+  reworks: z.array(z.object({ loop: z.string(), count: z.number(), max: z.number().nullable() })),
+  steps: z.array(
+    z.object({
+      id: z.string(),
+      role: z.string(),
+      threadId: z.string(),
+      attempt: z.number(),
+      status: z.string(),
+      verdict: json.nullable(),
+      artifactPath: z.string().nullable(),
+      artifact: z
+        .object({
+          path: z.string(),
+          sha256: z.string().nullable(),
+          bytes: z.number().nullable(),
+          availability: availabilitySchema,
+        })
+        .nullable(),
+      usage: z
+        .object({
+          inputTokens: z.number(),
+          outputTokens: z.number(),
+          cachedInputTokens: z.number(),
+          readAt: z.number(),
+        })
+        .nullable(),
+      settings: z.object({ provider: z.string(), model: z.string(), reasoning: z.string() }).nullable(),
+      rework: z.object({ loop: z.string(), reason: z.string() }).nullable(),
+      startedAt: z.number(),
+      endedAt: z.number().nullable(),
+    }),
+  ),
+  events: z.array(z.object({ id: z.number(), ts: z.number(), kind: z.string(), payload: json })),
+});
+
+const runSummarySchema = z.object({
+  id: z.string(),
+  taskKey: z.string(),
+  taskTitle: z.string().nullable(),
+  chain: z.string(),
+  state: z.string(),
+  status: z.string(),
+  createdAt: z.number(),
+  finishedAt: z.number().nullable(),
+  mergedAt: z.number().nullable(),
+  prUrl: z.string().nullable(),
+  managerThreadId: z.string(),
+  reworkTotal: z.number(),
+  usage: usageSumSchema,
+});
+
+export type RunViewDto = z.infer<typeof runViewSchema>;
+export type RunSummaryDto = z.infer<typeof runSummarySchema>;
+export type UsageSumDto = z.infer<typeof usageSumSchema>;
+
+const LIST_LIMIT = 100;
+const TITLE_TTL_MS = 60_000;
 
 export const engineRpcContract = defineRpcContract({
   orchGetProfiles: { input: z.null(), output: profilesViewSchema },
   orchGetRun: {
     input: z.object({ runId: z.string().min(1) }).strict(),
+    output: runViewSchema.nullable(),
+  },
+  orchListRuns: {
+    input: z.object({ limit: z.number().int().min(1).max(LIST_LIMIT).optional() }).strict(),
+    output: z.object({ runs: z.array(runSummarySchema) }),
+  },
+  orchGetArtifact: {
+    input: z.object({ stepId: z.string().min(1) }).strict(),
     output: z
       .object({
-        id: z.string(),
-        taskKey: z.string(),
-        chain: z.string(),
-        state: z.string(),
-        status: z.string(),
-        managerThreadId: z.string(),
-        worktreeEnvironmentId: z.string(),
-        worktreePath: z.string().nullable(),
-        worktreeBranch: z.string().nullable(),
-        profileVersion: z.string(),
-        prUrl: z.string().nullable(),
-        mergedAt: z.number().nullable(),
-        createdAt: z.number(),
-        finishedAt: z.number().nullable(),
-        steps: z.array(
-          z.object({
-            id: z.string(),
-            role: z.string(),
-            threadId: z.string(),
-            attempt: z.number(),
-            status: z.string(),
-            verdict: json.nullable(),
-            artifactPath: z.string().nullable(),
-            startedAt: z.number(),
-            endedAt: z.number().nullable(),
-          }),
-        ),
-        events: z.array(
-          z.object({ id: z.number(), ts: z.number(), kind: z.string(), payload: json }),
-        ),
+        stepId: z.string(),
+        path: z.string().nullable(),
+        sha256: z.string().nullable(),
+        text: z.string().nullable(),
+        availability: availabilitySchema.or(z.literal("none")),
       })
       .nullable(),
   },
@@ -49,43 +121,49 @@ export const engineRpcContract = defineRpcContract({
 
 export function registerRpc(context: EngineContext): void {
   const { bb, store } = context;
+  const titles = new Map<string, { title: string; at: number }>();
+  const titleOf = async (taskKey: string): Promise<string | null> => {
+    const cached = titles.get(taskKey);
+    if (cached && Date.now() - cached.at < TITLE_TTL_MS) return cached.title;
+    const title = await findTask(context, taskKey)
+      .then((task) => task?.title ?? null)
+      .catch(() => null);
+    if (title !== null) titles.set(taskKey, { title, at: Date.now() });
+    return title;
+  };
   bb.rpc.register(engineRpcContract, {
     orchGetProfiles: () => profilesView(profilesOf(context)),
-    orchGetRun({ runId }) {
+    async orchGetRun({ runId }) {
       const run = store.getRun(runId);
       if (!run) return null;
+      return buildRunView({
+        run,
+        steps: store.listSteps(run.id),
+        events: store.listEvents(run.id),
+        reworks: store.listReworks(run.id),
+        profiles: profilesOfRun(run),
+        title: await titleOf(run.task_key),
+      });
+    },
+    async orchListRuns({ limit }) {
+      const rows = store.listRuns(limit ?? LIST_LIMIT);
+      const resolved = new Map<string, string | null>();
+      for (const key of new Set(rows.map((run) => run.task_key))) resolved.set(key, await titleOf(key));
+      const runs = rows.map((run) =>
+        buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), resolved.get(run.task_key) ?? null),
+      );
+      return { runs };
+    },
+    orchGetArtifact({ stepId }) {
+      const step = store.getStep(stepId);
+      if (!step) return null;
+      const view = artifactView(step, store.listSteps(step.run_id));
       return {
-        id: run.id,
-        taskKey: run.task_key,
-        chain: run.chain,
-        state: run.state,
-        status: run.status,
-        managerThreadId: run.manager_thread_id,
-        worktreeEnvironmentId: run.worktree_env_id,
-        worktreePath: run.worktree_path,
-        worktreeBranch: run.worktree_branch,
-        profileVersion: run.profile_version,
-        prUrl: run.pr_url,
-        mergedAt: run.merged_at,
-        createdAt: run.created_at,
-        finishedAt: run.finished_at,
-        steps: store.listSteps(run.id).map((step) => ({
-          id: step.id,
-          role: step.role,
-          threadId: step.thread_id,
-          attempt: step.attempt,
-          status: step.status,
-          verdict: step.verdict_json === null ? null : JSON.parse(step.verdict_json),
-          artifactPath: step.artifact_path,
-          startedAt: step.started_at,
-          endedAt: step.ended_at,
-        })),
-        events: store.listEvents(run.id).map((event) => ({
-          id: event.id,
-          ts: event.ts,
-          kind: event.kind,
-          payload: JSON.parse(event.payload_json),
-        })),
+        stepId: step.id,
+        path: view?.path ?? null,
+        sha256: view?.sha256 ?? null,
+        text: step.artifact_text,
+        availability: (view?.availability ?? "none") as ArtifactAvailability | "none",
       };
     },
   });

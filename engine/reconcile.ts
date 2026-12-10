@@ -1,5 +1,6 @@
 import type { EngineContext } from "./context";
 import { settleStep, type SettleCause } from "./settle";
+import { backfillUsage } from "./usage";
 
 function isMissing(error: unknown): boolean {
   const { status, code } = (error ?? {}) as { status?: unknown; code?: unknown };
@@ -25,4 +26,5 @@ export async function reconcileRunningSteps(context: EngineContext): Promise<voi
     const run = context.store.getRun(step.run_id);
     if (run) await settleStep(context, run, step, cause, error);
   }
+  await backfillUsage(context);
 }

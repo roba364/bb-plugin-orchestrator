@@ -52,6 +52,10 @@ export type StepRow = {
   ended_at: number | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  cached_input_tokens: number | null;
+  usage_at: number | null;
+  artifact_text: string | null;
+  artifact_sha256: string | null;
 };
 
 export type EventRow = {
@@ -76,7 +80,9 @@ export type NewRun = {
   baseSha?: string | null;
 };
 
-export function createRunStore(db: EngineDb) {
+export type RunStoreOptions = { onEvent?: (runId: string, eventId: number, kind: string) => void };
+
+export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
   function createManager(
     threadId: string,
     projectId: string,
@@ -205,15 +211,31 @@ export function createRunStore(db: EngineDb) {
     return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(id) as StepRow;
   }
 
-  function finishStep(stepId: string, verdict: unknown, artifactPath: string): boolean {
+  function finishStep(
+    stepId: string,
+    verdict: unknown,
+    artifactPath: string,
+    artifact?: { text: string; sha256: string },
+  ): boolean {
     return (
       db
         .prepare(
-          `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, ended_at = ?
-           WHERE id = ? AND status = 'running'`,
+          `UPDATE orch_steps SET status = 'reported', verdict_json = ?, artifact_path = ?, artifact_text = ?,
+             artifact_sha256 = ?, ended_at = ? WHERE id = ? AND status = 'running'`,
         )
-        .run(JSON.stringify(verdict), artifactPath, Date.now(), stepId).changes === 1
+        .run(
+          JSON.stringify(verdict),
+          artifactPath,
+          artifact?.text ?? null,
+          artifact?.sha256 ?? null,
+          Date.now(),
+          stepId,
+        ).changes === 1
     );
+  }
+
+  function getStep(stepId: string): StepRow | undefined {
+    return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(stepId) as StepRow | undefined;
   }
 
   function runningStepByThread(threadId: string): StepRow | undefined {
@@ -234,6 +256,38 @@ export function createRunStore(db: EngineDb) {
     return db
       .prepare("SELECT * FROM orch_steps WHERE thread_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1")
       .get(threadId) as StepRow | undefined;
+  }
+
+  function setStepUsage(
+    stepId: string,
+    usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number },
+  ): boolean {
+    return (
+      db
+        .prepare(
+          `UPDATE orch_steps SET input_tokens = ?, output_tokens = ?, cached_input_tokens = ?, usage_at = ?
+           WHERE id = ? AND (input_tokens IS NOT ? OR output_tokens IS NOT ? OR cached_input_tokens IS NOT ?)`,
+        )
+        .run(
+          usage.inputTokens,
+          usage.outputTokens,
+          usage.cachedInputTokens,
+          Date.now(),
+          stepId,
+          usage.inputTokens,
+          usage.outputTokens,
+          usage.cachedInputTokens,
+        ).changes === 1
+    );
+  }
+
+  function listStepsWithoutUsage(limit: number): StepRow[] {
+    return db
+      .prepare(
+        `SELECT s.* FROM orch_steps s WHERE s.usage_at IS NULL AND s.status != 'running'
+         ORDER BY s.started_at DESC, s.rowid DESC LIMIT ?`,
+      )
+      .all(limit) as StepRow[];
   }
 
   function listRunningSteps(): StepRow[] {
@@ -302,12 +356,22 @@ export function createRunStore(db: EngineDb) {
   }
 
   function recordEvent(runId: string, kind: string, payload: unknown = {}): void {
-    db.prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES (?, ?, ?, ?)").run(
-      runId,
-      Date.now(),
-      kind,
-      JSON.stringify(payload),
-    );
+    const inserted = db
+      .prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES (?, ?, ?, ?)")
+      .run(runId, Date.now(), kind, JSON.stringify(payload));
+    options.onEvent?.(runId, Number(inserted.lastInsertRowid), kind);
+  }
+
+  function listReworks(runId: string): { loop: string; count: number }[] {
+    return db
+      .prepare("SELECT loop, count FROM orch_reworks WHERE run_id = ? ORDER BY loop")
+      .all(runId) as { loop: string; count: number }[];
+  }
+
+  function listRuns(limit: number): RunRow[] {
+    return db
+      .prepare("SELECT * FROM orch_runs ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(limit) as RunRow[];
   }
 
   function listSteps(runId: string): StepRow[] {
@@ -339,10 +403,13 @@ export function createRunStore(db: EngineDb) {
     activeRunForManager,
     startStep,
     finishStep,
+    getStep,
     runningStepByThread,
     runningStep,
     failStep,
     stepByThread,
+    setStepUsage,
+    listStepsWithoutUsage,
     listRunningSteps,
     moveRun,
     blockRun,
@@ -351,6 +418,8 @@ export function createRunStore(db: EngineDb) {
     latestStep,
     latestEvent,
     recordEvent,
+    listReworks,
+    listRuns,
     listSteps,
     listEvents,
   };

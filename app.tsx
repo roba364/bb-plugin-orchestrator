@@ -36,6 +36,7 @@ import {
   type VoiceAvailability,
 } from "./card-parts";
 import { ProfilesPanel } from "./components/profiles/ProfilesPanel";
+import { RunsPanel } from "./components/runs/RunsPanel";
 import { mountNavBadge } from "./nav-badge";
 import { TasksAppShell } from "./tracker/shell/app-shell.js";
 import { useTasksBadge } from "./tracker/shell/badge.js";
@@ -1305,6 +1306,14 @@ export default definePluginApp((app) => {
     icon: "UserRound",
     path: "profiles",
     component: ProfilesPanel,
+  });
+
+  app.slots.navPanel({
+    id: "runs",
+    title: "Runs",
+    icon: "Activity",
+    path: "runs",
+    component: RunsPanel,
   });
 
   app.slots.navPanel({

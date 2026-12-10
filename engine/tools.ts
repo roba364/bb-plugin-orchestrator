@@ -468,7 +468,7 @@ export function registerTools(context: EngineContext): void {
           );
         }
       }
-      if (!store.finishStep(step.id, checked, artifactPath)) {
+      if (!store.finishStep(step.id, checked, artifactPath, { text: artifactText, sha256: sha256(artifactText) })) {
         return fail(
           store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
         );

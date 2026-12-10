@@ -362,6 +362,18 @@ export function createRunStore(db: EngineDb) {
     );
   }
 
+  function listReworks(runId: string): { loop: string; count: number }[] {
+    return db
+      .prepare("SELECT loop, count FROM orch_reworks WHERE run_id = ? ORDER BY loop")
+      .all(runId) as { loop: string; count: number }[];
+  }
+
+  function listRuns(limit: number): RunRow[] {
+    return db
+      .prepare("SELECT * FROM orch_runs ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(limit) as RunRow[];
+  }
+
   function listSteps(runId: string): StepRow[] {
     return db
       .prepare("SELECT * FROM orch_steps WHERE run_id = ? ORDER BY started_at, rowid")
@@ -406,6 +418,8 @@ export function createRunStore(db: EngineDb) {
     latestStep,
     latestEvent,
     recordEvent,
+    listReworks,
+    listRuns,
     listSteps,
     listEvents,
   };

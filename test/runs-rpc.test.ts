@@ -17,6 +17,7 @@ import {
   writeArtifact,
   type Harness,
 } from "./support/engine-harness";
+import { stubUsage, usageRow } from "./support/usage";
 
 useEngineHarness();
 
@@ -135,4 +136,108 @@ test("a run from before snapshots shows the history limit", async () => {
   expect(run.history.note).toContain("worker");
   const old = (await harness.callRpc("orchGetArtifact", { stepId: one.id })) as any;
   expect(old).toMatchObject({ text: null, availability: "overwritten", path: "docs/orch/OR-1/work.md" });
+});
+
+async function implementRun(harness: Harness) {
+  const { runId } = await startRun(harness, "implement");
+  await driveToWorker(harness, runId);
+  const first = await spawnRole(harness, runId, "worker");
+  await reportWorker(harness, first, REPORT_A, "first attempt");
+  expect((await transition(harness, runId, "reviewer")).isError).toBe(false);
+  await reworkRound(harness, runId);
+  const second = await spawnRole(harness, runId, "worker");
+  await reportWorker(harness, second, REPORT_B, "second attempt");
+  expect((await transition(harness, runId, "reviewer")).isError).toBe(false);
+  const last = await spawnRole(harness, runId, "reviewer");
+  expect((await reportRole(harness, last, "reviewer")).isError).toBe(false);
+  return runId;
+}
+
+test("orchGetRun returns steps with verdicts, artifacts, reworks, times and tokens", async () => {
+  const harness = await activate();
+  stubUsage(harness);
+  harness.sdk.stub("threads.events.list", ({ threadId }: { threadId: string }) => [
+    usageRow(threadId, { inputTokens: 10, outputTokens: 100, cachedInputTokens: 1000 }),
+  ]);
+  const runId = await implementRun(harness);
+  for (const step of (await getRun(harness, runId)).steps) await settle(harness, step.threadId, "idle");
+  const run = await getRun(harness, runId);
+  expect(run.steps.map((step: any) => step.role)).toEqual(["scout", "planner", "worker", "reviewer", "worker", "reviewer"]);
+  for (const step of run.steps) {
+    expect(step.status).toBe("reported");
+    expect(step.verdict.status).toEqual(expect.any(String));
+    expect(step.verdict.summary).toEqual(expect.any(String));
+    expect(step.artifact).toMatchObject({ availability: "stored", sha256: expect.any(String), bytes: expect.any(Number) });
+    expect(step.endedAt).toBeGreaterThanOrEqual(step.startedAt);
+    expect(step.usage).toMatchObject({ inputTokens: 10, outputTokens: 100, cachedInputTokens: 1000 });
+    expect(step.settings).toMatchObject({ provider: "claude-code" });
+  }
+  expect(run.steps[3].verdict).toMatchObject({ status: "rework", findings: ["guard the cycle"] });
+  expect(run.reworks).toEqual([{ loop: "reviewer>worker", count: 1, max: 3 }]);
+  expect(run.steps.map((step: any) => step.rework)).toEqual([
+    null,
+    null,
+    null,
+    null,
+    { loop: "reviewer>worker", reason: "cut the cycle at the root" },
+    null,
+  ]);
+  expect(run.usage).toEqual({ inputTokens: 60, outputTokens: 600, cachedInputTokens: 6000, knownSteps: 6, unknownSteps: 0 });
+  const ids = run.events.map((event: any) => event.id);
+  expect(ids).toEqual([...ids].sort((a: number, b: number) => a - b));
+  expect(run.taskTitle).toBe("Why does export hang");
+});
+
+test("a failed attempt starts a rework with its own reason", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "implement");
+  await driveToWorker(harness, runId);
+  const lost = await spawnRole(harness, runId, "worker");
+  await settle(harness, lost, "idle");
+  const retry = await spawnRole(harness, runId, "worker");
+  await reportWorker(harness, retry, REPORT_A, "after the failure");
+  const run = await getRun(harness, runId);
+  const [failed, reported] = workers(run);
+  expect(failed.rework).toBeNull();
+  expect(reported.rework.reason).toContain("without a report");
+  expect(reported.rework.loop).toBe("worker>worker");
+});
+
+test("orchListRuns lists runs newest first with task title, chain, state, status and usage totals", async () => {
+  const harness = await activate();
+  harness.sdk.stub("threads.events.list", ({ threadId }: { threadId: string }) => [
+    usageRow(threadId, { inputTokens: 5, outputTokens: 6, cachedInputTokens: 7 }),
+  ]);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
+  const { runId: older } = await startRun(harness, "research");
+  const scout = await spawnRole(harness, older, "scout");
+  expect((await reportRole(harness, scout, "scout")).isError).toBe(false);
+  await settle(harness, scout, "idle");
+  expect((await tool(harness, "orch_finish", { runId: older, status: "done" })).isError).toBe(false);
+  vi.setSystemTime(new Date("2026-12-10T11:00:00Z"));
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "implement", reason: "again" });
+  expect(started.isError).toBe(false);
+  const newer = JSON.parse(started.text).runId as string;
+  vi.useRealTimers();
+  const { runs } = (await harness.callRpc("orchListRuns", {})) as any;
+  expect(runs.map((run: any) => run.id)).toEqual([newer, older]);
+  expect(runs[0]).toMatchObject({
+    taskKey: "OR-1",
+    taskTitle: "Why does export hang",
+    chain: "implement",
+    state: "scout",
+    status: "active",
+    finishedAt: null,
+    prUrl: null,
+    reworkTotal: 0,
+    usage: { inputTokens: null, knownSteps: 0, unknownSteps: 0 },
+  });
+  expect(runs[1]).toMatchObject({
+    chain: "research",
+    status: "done",
+    usage: { inputTokens: 5, outputTokens: 6, cachedInputTokens: 7, knownSteps: 1, unknownSteps: 0 },
+  });
+  const limited = (await harness.callRpc("orchListRuns", { limit: 1 })) as any;
+  expect(limited.runs.map((run: any) => run.id)).toEqual([newer]);
 });

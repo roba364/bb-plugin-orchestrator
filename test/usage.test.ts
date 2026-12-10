@@ -11,29 +11,9 @@ import {
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
+import { stubUsage, usageRow, type Total } from "./support/usage";
 
 useEngineHarness();
-
-type Total = { inputTokens: number; outputTokens: number; cachedInputTokens: number };
-
-function usageRow(threadId: string, total: Total, seq = 1) {
-  const full = { ...total, reasoningOutputTokens: 0, totalTokens: total.inputTokens + total.outputTokens + total.cachedInputTokens };
-  return {
-    id: `evt-${threadId}-${seq}`,
-    scope: { kind: "turn", turnId: "t" },
-    threadId,
-    seq,
-    createdAt: "2026-12-10T10:00:00Z",
-    type: "thread/tokenUsage/updated",
-    data: { tokenUsage: { total: full, last: full, modelContextWindow: 1000000 } },
-  };
-}
-
-function stubUsage(harness: Harness) {
-  const rows: Record<string, unknown[]> = {};
-  harness.sdk.stub("threads.events.list", ({ threadId }: { threadId: string }) => rows[threadId] ?? []);
-  return rows;
-}
 
 const stepOf = (run: any, role: string, attempt = 1) =>
   run.steps.find((step: any) => step.role === role && step.attempt === attempt);

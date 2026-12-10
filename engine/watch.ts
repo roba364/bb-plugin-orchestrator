@@ -2,7 +2,8 @@ import { blockRun } from "./block";
 import { findTask, type EngineContext } from "./context";
 import { completeRun } from "./finish";
 import { notifyManager } from "./notify";
-import { feedbackMessage, newFeedback, readPr, readThreads } from "./pr";
+import { retireLeft, retireReady, syncReadiness } from "./pr-ready";
+import { feedbackMessage, newFeedback, readPr, readThreads, type PrView, type ReviewThread } from "./pr";
 import type { RunRow } from "./store/runs";
 
 const INTERVAL_MS = 60_000;
@@ -64,6 +65,7 @@ export function createPrWatcher(context: EngineContext) {
   async function pollRun(run: RunRow): Promise<void> {
     const url = run.pr_url!;
     if (run.merged_at !== null) {
+      await retireReady(context, run, "merged");
       await finishMerged(run);
       return;
     }
@@ -76,6 +78,7 @@ export function createPrWatcher(context: EngineContext) {
     }
     if (view.state === "MERGED" || view.mergedAt) {
       lastPollError.delete(run.id);
+      await retireReady(context, run, "merged");
       const parsed = view.mergedAt ? Date.parse(view.mergedAt) : Number.NaN;
       store.setMergedAt(run.id, Number.isNaN(parsed) ? Date.now() : parsed);
       await finishMerged(store.getRun(run.id)!);
@@ -83,6 +86,7 @@ export function createPrWatcher(context: EngineContext) {
     }
     if (view.state === "CLOSED") {
       lastPollError.delete(run.id);
+      await retireReady(context, run, "closed");
       const reason = `the pull request was closed without merge: ${url}`;
       if (await blockRun(context, run, reason, "pr_closed")) {
         await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${reason}`);
@@ -97,6 +101,12 @@ export function createPrWatcher(context: EngineContext) {
       return;
     }
     lastPollError.delete(run.id);
+    await deliverFeedback(run, view, threads);
+    await syncReadiness(context, store.getRun(run.id) ?? run, view, threads);
+  }
+
+  async function deliverFeedback(run: RunRow, view: PrView, threads: ReviewThread[]): Promise<void> {
+    const url = run.pr_url!;
     const items = newFeedback(view, threads, store.deliveredKeys(run.id));
     if (items.length === 0) return;
     const step = store.runningStep(run.id);
@@ -126,6 +136,7 @@ export function createPrWatcher(context: EngineContext) {
   }
 
   async function pollPullRequests(): Promise<void> {
+    await retireLeft(context);
     for (const candidate of store.listWatchingRuns()) {
       const release = context.reserve(`run:${candidate.id}`);
       if (!release) continue;

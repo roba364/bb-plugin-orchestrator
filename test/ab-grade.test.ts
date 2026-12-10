@@ -1,15 +1,17 @@
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ root: "" }));
 
 vi.mock("../engine/profiles/root", () => ({ pluginRoot: () => state.root }));
 
+import { createRunStore } from "../engine/store/runs";
 import { makeStandRoot, ortEnvironment } from "./support/ab-stand";
 import {
   activate,
   agentConfig,
   getRun,
+  host,
   LAUNCHER,
   LAUNCHER_PROJECT,
   MANAGER_CTX,
@@ -148,4 +150,56 @@ test("the grader gets its tool from the thread metadata, before the grader row i
   const { harness } = await gradedPlanner();
   expect((await agentConfig(harness, { role: "ab-grader", gradeId: "g-1" }, "thr-not-recorded")).tools).toEqual(["orch_ab_grade"]);
   expect((await agentConfig(harness, { role: "ab-grader" }, "thr-not-recorded")).tools).toEqual([]);
+});
+
+function lastJson(text: string): Record<string, unknown> {
+  return JSON.parse(text.split("\n").filter((line) => line.startsWith("{")).at(-1)!) as Record<string, unknown>;
+}
+
+test("a second grade needs --regrade, a finished first grade and a calibration case", async () => {
+  const { harness, runId } = await gradedPlanner();
+  const first = await startGrader(harness, runId);
+  const pending = await harness.runCli(["ab", "grade", runId, "--regrade"], LAUNCHER);
+  expect(pending.exitCode).toBe(1);
+  expect(String(pending.stderr)).toContain("not graded yet");
+  await tool(harness, "orch_ab_grade", { scores: SCORES(2) }, roleCtx(first.threadId));
+  const plain = await harness.runCli(["ab", "grade", runId], LAUNCHER);
+  expect(plain.exitCode).toBe(1);
+  expect(String(plain.stderr)).toContain("--regrade");
+  const store = createRunStore(host!.bb.storage.database());
+  const row = store.abByRef("role_run", runId)!;
+  store.abUpdate(row.id, { ...row.payload, case_kind: "control" });
+  const control = await harness.runCli(["ab", "grade", runId, "--regrade"], LAUNCHER);
+  expect(control.exitCode).toBe(1);
+  expect(String(control.stderr)).toContain("calibration");
+  store.abUpdate(row.id, row.payload);
+  const again = await harness.runCli(["ab", "grade", runId, "--regrade"], LAUNCHER);
+  expect(again.exitCode, String(again.stderr)).toBe(0);
+});
+
+test("the first grade decides, every grade and their spread are in the record", async () => {
+  const { harness, runId } = await gradedPlanner();
+  const first = await startGrader(harness, runId);
+  await tool(harness, "orch_ab_grade", { scores: SCORES(2) }, roleCtx(first.threadId));
+  const regrade = await harness.runCli(["ab", "grade", runId, "--regrade"], LAUNCHER);
+  const second = lastJson(String(regrade.stdout)) as { threadId: string };
+  const low = SCORES(2).map((entry) => (entry.id === "acceptance" ? { ...entry, score: 0 } : entry));
+  await tool(harness, "orch_ab_grade", { scores: low }, roleCtx(second.threadId));
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  const record = JSON.parse(readFileSync(String(collected.stdout).split("\n")[0]!, "utf8")) as { quality: { accepted: boolean; details: string[] } };
+  expect(record.quality.accepted).toBe(true);
+  const text = record.quality.details.join("\n");
+  expect(text).toContain("2 grades");
+  expect(text).toContain("spread");
+});
+
+test("a regrade that is still pending does not change the decision", async () => {
+  const { harness, runId } = await gradedPlanner();
+  const first = await startGrader(harness, runId);
+  await tool(harness, "orch_ab_grade", { scores: SCORES(2) }, roleCtx(first.threadId));
+  await harness.runCli(["ab", "grade", runId, "--regrade"], LAUNCHER);
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  expect(lastJson(String(collected.stdout))).toMatchObject({ accepted: true });
 });

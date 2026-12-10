@@ -67,14 +67,20 @@ export type GradePayload = {
   passed?: boolean;
 };
 
+export function gradesOfRun(context: EngineContext, runId: string): { id: string; payload: GradePayload }[] {
+  return context.store
+    .abList("grade")
+    .filter((row) => row.ref === runId)
+    .map((row) => ({ id: row.id, payload: row.payload as unknown as GradePayload }));
+}
+
 export function gradeOfRun(context: EngineContext, runId: string): { id: string; payload: GradePayload } | undefined {
-  const row = context.store.abByRef("grade", runId);
-  return row ? { id: row.id, payload: row.payload as unknown as GradePayload } : undefined;
+  return gradesOfRun(context, runId)[0];
 }
 
 export async function startGrade(
   context: EngineContext,
-  input: { runId: string; parentThreadId?: string; projectId: string },
+  input: { runId: string; parentThreadId?: string; projectId: string; regrade?: boolean },
 ): Promise<{ ok: true; gradeId: string; threadId: string } | { ok: false; error: string }> {
   const { store, bb } = context;
   const ab = store.abByRef("role_run", input.runId);
@@ -83,8 +89,15 @@ export async function startGrade(
   if (!(GRADED_ROLES as readonly string[]).includes(payload.role)) {
     return { ok: false, error: `only ${GRADED_ROLES.join(" and ")} are graded; ${payload.role} is accepted by the script` };
   }
-  const earlier = gradeOfRun(context, input.runId);
-  if (earlier) return { ok: false, error: `run ${input.runId} already has a grade ${earlier.id} (${earlier.payload.status})` };
+  const earlier = gradesOfRun(context, input.runId);
+  if (earlier.length > 0) {
+    if (!input.regrade) {
+      return { ok: false, error: `run ${input.runId} already has a grade ${earlier[0]!.id} (${earlier[0]!.payload.status}); pass --regrade to grade it again (calibration runs only)` };
+    }
+    if (payload.case_kind !== "calibration") return { ok: false, error: `only calibration runs can be regraded; ${input.runId} is a ${payload.case_kind} run` };
+    const waiting = earlier.find((entry) => entry.payload.status !== "graded");
+    if (waiting) return { ok: false, error: `grade ${waiting.id} is not graded yet: wait for it before a regrade` };
+  }
   const step = store.listSteps(input.runId).filter((entry) => entry.role === payload.role && entry.status === "reported").at(-1);
   if (!step?.artifact_text) return { ok: false, error: `run ${input.runId} has no reported ${payload.role} artifact to grade` };
   const rubricFile = join(context.root, "eval/rubric", `${payload.role}.md`);

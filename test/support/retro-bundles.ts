@@ -3,6 +3,11 @@ import type { RunBundle } from "../../engine/retro/types";
 import { createRunStore } from "../../engine/store/runs";
 import { host, taskByKey, type Harness } from "./engine-harness";
 
+function ciOf(store: ReturnType<typeof createRunStore>, runId: string): RunBundle["ci"] {
+  const snapshot = store.ciSnapshot(runId);
+  return snapshot ? { ok: snapshot.ok === 1, runs: store.listCiRuns(runId) } : null;
+}
+
 export async function bundlesOf(harness: Harness): Promise<RunBundle[]> {
   const store = createRunStore(host!.bb.storage.database());
   const bundles: RunBundle[] = [];
@@ -22,7 +27,7 @@ export async function bundlesOf(harness: Harness): Promise<RunBundle[]> {
       run,
       steps: store.listSteps(run.id),
       events: store.listEvents(run.id),
-      ci: null,
+      ci: ciOf(store, run.id),
       longLived,
       prChain: !!chain && chain.states.some((state) => longLived.has(state)),
       taskId: found.id,

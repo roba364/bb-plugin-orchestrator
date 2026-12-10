@@ -1,6 +1,7 @@
 import { blockRun } from "./block";
 import { findRunTask, type EngineContext } from "./context";
 import { completeRun } from "./finish";
+import { snapshotCi } from "./retro/ci";
 import { notifyManager } from "./notify";
 import { retireLeft, retireReady, syncReadiness } from "./pr-ready";
 import { feedbackMessage, newFeedback, readPr, readThreads, type PrView, type ReviewThread } from "./pr";
@@ -49,6 +50,7 @@ export function createPrWatcher(context: EngineContext) {
       store.recordEvent(run.id, "merge_finish_failed", { reason: failure });
       return;
     }
+    await snapshotCi(context, store.getRun(run.id) ?? run);
     try {
       const found = await findRunTask(context, run);
       if (found.ok) {

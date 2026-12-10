@@ -210,6 +210,14 @@ async function recoverManager(context: EngineContext, run: RunRow, parentThreadI
 
 export async function checkManager(context: EngineContext, run: RunRow): Promise<void> {
   if (context.isReserved(`run:${run.id}`)) return;
+  const raised = attentionOf(run);
+  if (
+    raised &&
+    (raised.kind === "manager_lost" || raised.kind === "manager_idle") &&
+    lastProgress(context, run) <= raised.at
+  ) {
+    return;
+  }
   const verdict = await classifyManager(context, run);
   if (verdict.kind === "recover") {
     await recoverManager(context, run, verdict.parentThreadId);

@@ -1,6 +1,7 @@
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { expect, test } from "vitest";
 
+import { HANDOFF_BACKOFF_MS } from "../engine/handoff";
 import { MANAGER_GRACE_MS, MANAGER_IDLE_GRACE_MS, MAX_MANAGER_RECOVERIES } from "../engine/manager-recovery";
 import {
   activate,
@@ -8,6 +9,7 @@ import {
   getRun,
   LAUNCHER_PROJECT,
   reportRole,
+  seedEpic,
   settle,
   spawnRole,
   startRun,
@@ -210,6 +212,91 @@ test("there is one acting Manager", async () => {
   expect(old.text).toContain("not the Manager");
   const fresh = await tool(h, "orch_transition", { runId, to: "planner" }, as("thr-3"));
   expect(fresh.isError).toBe(false);
+});
+
+test("a replaced Manager is refused by every Manager tool", async () => {
+  clock();
+  const h = await activate();
+  const world = wire(h);
+  const { runId } = await startRun(h, "research");
+  world.lose("thr-1");
+  advance(MANAGER_GRACE_MS + MINUTE);
+  await h.runSchedule("orch-sweep");
+  const calls: [string, unknown][] = [
+    ["orch_start_run", { taskKey: "OR-1", chain: "research", reason: "again" }],
+    ["orch_next_task", { epicKey: "OR-1" }],
+    ["orch_record_decisions", { taskKey: "OR-1", decisions: "x" }],
+    ["orch_spawn_role", { runId, role: "scout" }],
+    ["orch_transition", { runId, to: "done" }],
+    ["orch_finish", { runId, status: "blocked", reason: "x" }],
+  ];
+  for (const [name, input] of calls) {
+    const refused = await tool(h, name, input, as("thr-1"));
+    expect(refused.isError, name).toBe(true);
+    expect(refused.text, name).toMatch(/not the (epic )?Manager/);
+  }
+  const record = await tool(h, "orch_record_decisions", { taskKey: "OR-1", decisions: "x" }, as("thr-2"));
+  expect(record.isError).toBe(false);
+});
+
+test("a replaced epic Manager is refused by the epic tools", async () => {
+  clock();
+  const h = await activate();
+  const world = wire(h);
+  const { epic } = await seedEpic(h);
+  expect(await h.runCli(["start", epic], { threadId: "launcher", projectId: LAUNCHER_PROJECT })).toMatchObject({ exitCode: 0 });
+  const started = await tool(h, "orch_next_task", { epicKey: epic }, as("thr-1"));
+  const next = JSON.parse(started.text).next.key as string;
+  const run = await tool(h, "orch_start_run", { taskKey: next, chain: "research", reason: "go" }, as("thr-1"));
+  expect(run.isError).toBe(false);
+  world.lose("thr-1");
+  advance(MANAGER_GRACE_MS + MINUTE);
+  await h.runSchedule("orch-sweep");
+  const nextTask = await tool(h, "orch_next_task", { epicKey: epic }, as("thr-1"));
+  expect(nextTask.isError).toBe(true);
+  expect(nextTask.text).toContain("not the epic Manager");
+  const decisions = await tool(h, "orch_record_decisions", { taskKey: next, decisions: "x" }, as("thr-1"));
+  expect(decisions.isError).toBe(true);
+  const fresh = await tool(h, "orch_next_task", { epicKey: epic }, as("thr-2"));
+  expect(fresh.isError).toBe(false);
+});
+
+test("a stalled delivery does not raise a second card while the Manager is lost", async () => {
+  clock();
+  const h = await activate();
+  const world = wire(h);
+  const { runId } = await startRun(h, "research");
+  const scout = await spawnRole(h, runId, "scout");
+  brokenLink(h);
+  await reportRole(h, scout, "scout");
+  const before = await needsYouCount(h);
+  world.lose("thr-1", { missing: true });
+  for (const wait of HANDOFF_BACKOFF_MS) {
+    advance(wait);
+    await h.runSchedule("orch-sweep");
+  }
+  const run = await getRun(h, runId);
+  expect(run.delivery.state).toBe("stalled");
+  expect(run.attention.kind).toBe("manager_lost");
+  expect(await needsYouCount(h)).toBe(before + 1);
+});
+
+test("a raised Manager attention stops the classification until the owner or the run moves", async () => {
+  clock();
+  const h = await activate();
+  const world = wire(h);
+  const { runId } = await startRun(h, "research");
+  world.lose("thr-1", { missing: true });
+  await h.runSchedule("orch-sweep");
+  expect((await getRun(h, runId)).attention.kind).toBe("manager_lost");
+  const reads = () => h.inspection.sdk.callsTo("threads.get").length;
+  const before = reads();
+  advance(MINUTE);
+  await h.runSchedule("orch-sweep");
+  await h.runSchedule("orch-sweep");
+  expect(reads()).toBe(before);
+  await h.callRpc("orchResumeRun", { runId });
+  expect(reads()).toBeGreaterThan(before);
 });
 
 test("a replacement that cannot be spawned counts as an attempt", async () => {

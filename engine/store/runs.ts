@@ -15,6 +15,7 @@ export type ManagerRow = {
   checkout_base_sha: string | null;
   dirty_sig: string | null;
   checkout_base_ref: string | null;
+  replaced_by: string | null;
   created_at: number;
 };
 
@@ -141,6 +142,11 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     return db.prepare("SELECT * FROM orch_managers WHERE thread_id = ?").get(threadId) as
       | ManagerRow
       | undefined;
+  }
+
+  function getActingManager(threadId: string): ManagerRow | undefined {
+    const manager = getManager(threadId);
+    return manager && manager.replaced_by === null ? manager : undefined;
   }
 
   function createRun(input: NewRun): RunRow {
@@ -400,13 +406,16 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
   }
 
   function replaceManager(runId: string, oldThreadId: string, newThreadId: string): boolean {
-    return (
-      db
+    return db.transaction(() => {
+      const changed = db
         .prepare(
           "UPDATE orch_runs SET manager_thread_id = ? WHERE id = ? AND manager_thread_id = ? AND status = 'active'",
         )
-        .run(newThreadId, runId, oldThreadId).changes === 1
-    );
+        .run(newThreadId, runId, oldThreadId).changes;
+      if (changed !== 1) return false;
+      db.prepare("UPDATE orch_managers SET replaced_by = ? WHERE thread_id = ?").run(newThreadId, oldThreadId);
+      return true;
+    })();
   }
 
   function getStep(stepId: string): StepRow | undefined {
@@ -565,6 +574,7 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     createManager,
     setDirtySig,
     getManager,
+    getActingManager,
     createRun,
     setPlanSha,
     setPrUrl,

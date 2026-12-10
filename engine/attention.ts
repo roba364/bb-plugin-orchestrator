@@ -1,7 +1,7 @@
 import type { EngineContext } from "./context";
 import type { RunRow } from "./store/runs";
 
-export type AttentionKind = "delivery_stalled" | "manager_lost" | "manager_idle" | "spawn_conflict";
+export type AttentionKind = "delivery_stalled" | "manager_lost" | "manager_idle";
 
 export type Attention = { kind: AttentionKind; reason: string; action: string; at: number };
 
@@ -17,7 +17,9 @@ export async function raiseAttention(
   const { store } = context;
   const current = store.getRun(run.id);
   if (!current || current.status !== "active") return false;
-  if (attentionOf(current)?.kind === input.kind) return false;
+  const raised = attentionOf(current);
+  if (raised?.kind === input.kind) return false;
+  if (input.kind === "delivery_stalled" && raised?.kind === "manager_lost") return false;
   store.setAttention(run.id, { ...input, at: Date.now() });
   store.recordEvent(run.id, "attention_raised", input);
   try {

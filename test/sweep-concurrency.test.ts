@@ -12,7 +12,8 @@ import {
   tick,
   useEngineHarness,
 } from "./support/engine-harness";
-import { managerLine } from "./support/handoff";
+import { SPAWN_RESOLVE_AFTER_MS } from "../engine/spawns";
+import { advance, clock, managerLine, MINUTE } from "./support/handoff";
 
 useEngineHarness();
 
@@ -38,6 +39,7 @@ test("an ordinary failed event and the sweep settle the step once", async () => 
 });
 
 test("an early event and the orphan adoption settle the step once", async () => {
+  clock();
   const h = await activate();
   const { runId } = await startRun(h, "research");
   const created: { id: string; parentThreadId: string; metadata: unknown }[] = [];
@@ -60,6 +62,7 @@ test("an early event and the orphan adoption settle the step once", async () => 
   });
   const lost = await h.callAgentTool("orch_spawn_role", { runId, role: "scout" }, { threadId: "thr-1", projectId: "proj_launcher" });
   expect(JSON.stringify(lost)).toContain("could not start");
+  advance(SPAWN_RESOLVE_AFTER_MS + MINUTE);
   await Promise.all([
     settle(h, "thr-early", "failed", "provider startup failed", { parentThreadId: "thr-1" }),
     h.runSchedule("orch-sweep"),

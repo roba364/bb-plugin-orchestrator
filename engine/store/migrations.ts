@@ -98,6 +98,7 @@ export const ENGINE_MIGRATIONS: string[] = [
   "CREATE UNIQUE INDEX IF NOT EXISTS orch_spawns_one_pending ON orch_spawns (run_id) WHERE state = 'pending'",
   "ALTER TABLE orch_runs ADD COLUMN recovery_count INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE orch_runs ADD COLUMN attention_json TEXT",
+  "ALTER TABLE orch_managers ADD COLUMN replaced_by TEXT",
 ];
 
 export function migrateEngine(db: EngineDb): void {

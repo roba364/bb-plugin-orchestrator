@@ -7,6 +7,7 @@ import type { RunRow, SpawnRow, StepRow } from "./store/runs";
 
 const MAX_RESOLVE_FAILURES = 5;
 const LIST_LIMIT = 100;
+export const SPAWN_RESOLVE_AFTER_MS = 120_000;
 const METADATA_CHUNK = 50;
 
 export function beginSpawn(context: EngineContext, run: RunRow, role: string): SpawnRow {
@@ -28,12 +29,17 @@ function reasonOf(error: unknown): string {
 
 async function findCreated(context: EngineContext, spawn: SpawnRow): Promise<string[]> {
   const { bb, store } = context;
-  const children = await bb.sdk.threads.list({
-    parentThreadId: spawn.manager_thread_id,
-    limit: LIST_LIMIT,
-    includeHidden: true,
-  });
-  const candidates = children.map((thread) => thread.id).filter((id) => !store.stepForSpawnThread(id));
+  const candidates: string[] = [];
+  for (let offset = 0; ; offset += LIST_LIMIT) {
+    const page = await bb.sdk.threads.list({
+      parentThreadId: spawn.manager_thread_id,
+      limit: LIST_LIMIT,
+      offset,
+      includeHidden: true,
+    });
+    for (const thread of page) if (!store.stepForSpawnThread(thread.id)) candidates.push(thread.id);
+    if (page.length < LIST_LIMIT) break;
+  }
   const found: string[] = [];
   for (let from = 0; from < candidates.length; from += METADATA_CHUNK) {
     const listed = await bb.sdk.threads.experimental_listPluginMetadata({
@@ -93,6 +99,7 @@ async function conflict(
 export async function resolveSpawns(context: EngineContext): Promise<void> {
   for (const spawn of context.store.pendingSpawns()) {
     if (context.isReserved(`run:${spawn.run_id}`)) continue;
+    if (Date.now() - spawn.created_at < SPAWN_RESOLVE_AFTER_MS) continue;
     await resolveSpawn(context, spawn);
   }
 }

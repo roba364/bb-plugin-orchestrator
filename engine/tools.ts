@@ -162,7 +162,7 @@ export function registerTools(context: EngineContext): void {
     async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
       const unclean = await enforceManagerCheckout(context, ctx.threadId);
       if (unclean) return unclean;
-      const manager = store.getManager(ctx.threadId);
+      const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
       if (manager.epic === 1) {
         if (taskKey === manager.task_key) {

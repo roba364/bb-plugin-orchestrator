@@ -12,7 +12,8 @@ import {
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
-import { reloadHost } from "./support/handoff";
+import { SPAWN_RESOLVE_AFTER_MS } from "../engine/spawns";
+import { advance, clock, MINUTE, reloadHost } from "./support/handoff";
 
 useEngineHarness();
 
@@ -121,9 +122,10 @@ type Listed = { id: string; parentThreadId: string; metadata: unknown; status: s
 function registry() {
   const threads: Listed[] = [];
   const attach = (harness: Harness) => {
-    harness.sdk.stub("threads.list", ({ parentThreadId }: { parentThreadId?: string }) =>
+    harness.sdk.stub("threads.list", ({ parentThreadId, limit, offset }: { parentThreadId?: string; limit: number; offset?: number }) =>
       threads
         .filter((entry) => entry.parentThreadId === parentThreadId)
+        .slice(offset ?? 0, (offset ?? 0) + limit)
         .map((entry) => makeThreadResponse({ id: entry.id, parentThreadId: entry.parentThreadId, status: entry.status as never })),
     );
     harness.sdk.stub("threads.experimental_listPluginMetadata", ({ threadIds }: { threadIds: string[] }) => ({
@@ -148,6 +150,7 @@ function losingSpawn(harness: Harness, created: ReturnType<typeof registry>, ids
 }
 
 test("a thread created before the plugin stored its id is adopted after a reload", async () => {
+  clock();
   const h = await activate();
   const threads = registry();
   threads.attach(h);
@@ -158,6 +161,7 @@ test("a thread created before the plugin stored its id is adopted after a reload
   expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
   expect((await getRun(h, runId)).steps).toHaveLength(0);
   const next = await reloadHost(h);
+  advance(SPAWN_RESOLVE_AFTER_MS + MINUTE);
   threads.attach(next);
   await next.runService("orch-reconcile").done;
   const run = await getRun(next, runId);
@@ -166,6 +170,7 @@ test("a thread created before the plugin stored its id is adopted after a reload
 });
 
 test("a thread created before the plugin stored its id and failed since is settled once after a reload", async () => {
+  clock();
   const h = await activate();
   const threads = registry();
   threads.attach(h);
@@ -173,6 +178,7 @@ test("a thread created before the plugin stored its id and failed since is settl
   losingSpawn(h, threads, ["thr-orphan"]);
   await tool(h, "orch_spawn_role", { runId, role: "scout" });
   const next = await reloadHost(h);
+  advance(SPAWN_RESOLVE_AFTER_MS + MINUTE);
   threads.attach(next);
   next.sdk.stub("threads.get", ({ threadId }: { threadId: string }) =>
     makeThreadResponse({ id: threadId, status: "error" }),
@@ -215,6 +221,7 @@ test("a spawn that created no thread leaves the run free for a retry", async () 
 });
 
 test("two threads for one start stop the run for review", async () => {
+  clock();
   const h = await activate();
   const threads = registry();
   threads.attach(h);
@@ -222,6 +229,7 @@ test("two threads for one start stop the run for review", async () => {
   const before = ((await h.callRpc("attention")) as { needsYou: number }).needsYou;
   losingSpawn(h, threads, ["thr-a", "thr-b"]);
   await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  advance(SPAWN_RESOLVE_AFTER_MS + MINUTE);
   await h.runSchedule("orch-sweep");
   const run = await getRun(h, runId);
   expect(run.status).toBe("blocked");
@@ -230,4 +238,57 @@ test("two threads for one start stop the run for review", async () => {
   expect(finished.payload.reason).toContain("thr-a");
   expect(finished.payload.reason).toContain("thr-b");
   expect(((await h.callRpc("attention")) as { needsYou: number }).needsYou).toBe(before + 1);
+});
+
+test("a lost thread on the second page of the Manager's children is adopted", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  for (let index = 0; index < 120; index += 1) {
+    threads.create(`thr-old-${index}`, { parentThreadId: "thr-1", pluginMetadata: { role: "scout", runId: "other", spawnId: `old-${index}` } });
+  }
+  losingSpawn(h, threads, ["thr-orphan"]);
+  expect((await tool(h, "orch_spawn_role", { runId, role: "scout" })).isError).toBe(true);
+  const again = await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  expect(again.isError).toBe(false);
+  expect(JSON.parse(again.text).threadId).toBe("thr-orphan");
+  expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
+  expect((await getRun(h, runId)).steps).toHaveLength(1);
+});
+
+test("a read failure on a later page is not taken for a lost spawn", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  for (let index = 0; index < 120; index += 1) {
+    threads.create(`thr-old-${index}`, { parentThreadId: "thr-1", pluginMetadata: { spawnId: `old-${index}` } });
+  }
+  losingSpawn(h, threads, ["thr-orphan"]);
+  await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  h.sdk.stub("threads.list", ({ offset }: { offset?: number }) => {
+    if ((offset ?? 0) > 0) throw new Error("page unavailable");
+    return threads.threads.slice(0, 100).map((entry) => makeThreadResponse({ id: entry.id, parentThreadId: entry.parentThreadId }));
+  });
+  const again = await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  expect(again.isError).toBe(true);
+  expect(again.text).toContain("cannot verify");
+  expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
+});
+
+test("the sweep leaves a young spawn intent alone and a repeated command resolves it at once", async () => {
+  clock();
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  losingSpawn(h, threads, ["thr-orphan"]);
+  await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  advance(SPAWN_RESOLVE_AFTER_MS - MINUTE);
+  await h.runSchedule("orch-sweep");
+  expect((await getRun(h, runId)).steps).toHaveLength(0);
+  advance(2 * MINUTE);
+  await h.runSchedule("orch-sweep");
+  expect((await getRun(h, runId)).steps).toMatchObject([{ threadId: "thr-orphan" }]);
 });

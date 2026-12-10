@@ -14,8 +14,10 @@ import {
   LAUNCHER,
   LAUNCHER_PROJECT,
   seedProject,
+  roleCtx,
   taskByKey,
   tool,
+  writeArtifact,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
@@ -88,6 +90,13 @@ test("a question or a Needs you card counts as an intervention; a clean run is a
   const started = await tool(harness, "orch_start_run", { taskKey, chain: "ab-manager", reason: "stand" }, ctx);
   const { runId } = JSON.parse(started.text) as { runId: string };
   const store = createRunStore(host!.bb.storage.database());
+  const scout = await tool(harness, "orch_spawn_role", { runId, role: "scout" }, ctx);
+  const scoutThread = (JSON.parse(scout.text) as { threadId: string }).threadId;
+  writeArtifact("scout", "# R\nfindings\n", taskKey);
+  const reported = await tool(harness, "orch_report", { verdict: { status: "ok", summary: "found" } }, roleCtx(scoutThread));
+  expect(reported.isError, reported.text).toBe(false);
+  expect(store.getRun(runId)!.status).toBe("active");
+  expect((await harness.runCli(["ab", "collect", runId], LAUNCHER)).exitCode).toBe(1);
   store.finishRun(runId, "done");
   const clean = await harness.runCli(["ab", "collect", runId], LAUNCHER);
   expect(clean.exitCode, String(clean.stderr)).toBe(0);

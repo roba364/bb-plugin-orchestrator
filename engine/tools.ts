@@ -512,7 +512,8 @@ export function registerTools(context: EngineContext): void {
             store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
           );
         }
-        if (store.abByRef("role_run", run.id)) {
+        const standRun = store.abByRef("role_run", run.id);
+        if (standRun && (standRun.payload as { role?: string }).role !== "manager") {
           store.finishRun(run.id, "done");
           store.recordEvent(run.id, "run_finished", { status: "done", reason: null, cause: "ab_stand" });
           return succeed({ ok: true, stepId: step.id, artifactPath, problems: [] });

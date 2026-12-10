@@ -45,6 +45,7 @@ async function startManager(candidate: string) {
   const started = await harness.runCli(["ab", "run", "manager", candidate, "--case", "k1", "--repeat", "1"], LAUNCHER);
   expect(started.exitCode, String(started.stderr)).toBe(0);
   const json = JSON.parse(String(started.stdout).split("\n").filter((line) => line.startsWith("{")).at(-1)!) as { threadId: string; taskKey: string };
+  harness.sdk.stub("threads.events.list", () => []);
   return { harness, ...json, ctx: { threadId: json.threadId, projectId: LAUNCHER_PROJECT } };
 }
 
@@ -104,4 +105,17 @@ test("a question or a Needs you card counts as an intervention; a clean run is a
   store.recordEvent(runId, "attention_raised", { kind: "manager_lost", reason: "x", action: "y" });
   const flagged = await harness.runCli(["ab", "collect", runId], LAUNCHER);
   expect(JSON.parse(String(flagged.stdout).split("\n").filter((line) => line.startsWith("{")).at(-1)!)).toMatchObject({ accepted: false });
+});
+
+test("collect refuses when the Manager event log cannot be read to the end", async () => {
+  const { harness, ctx, taskKey } = await startManager("claude-opus-5-5-medium");
+  const started = await tool(harness, "orch_start_run", { taskKey, chain: "ab-manager", reason: "stand" }, ctx);
+  const { runId } = JSON.parse(started.text) as { runId: string };
+  createRunStore(host!.bb.storage.database()).finishRun(runId, "done");
+  harness.sdk.stub("threads.events.list", () => {
+    throw new Error("log unavailable");
+  });
+  const result = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(result.exitCode).toBe(1);
+  expect(String(result.stderr)).toContain("event log");
 });

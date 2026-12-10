@@ -9,6 +9,7 @@ import { loadBundles } from "../retro/feed";
 import { buildMetrics } from "../retro/metrics";
 import { headOf } from "../scope";
 import { collectRunCost, type PricedThread } from "./collect";
+import { readAllEvents } from "./events";
 import { loadStandConfig, resultPath } from "./config";
 import { evaluateRole } from "./evaluate";
 import { MANAGER_CHAIN_ID } from "./stand";
@@ -161,13 +162,9 @@ export async function collectManagerRecord(
   const metrics = buildMetrics({ bundles: [bundle!], from: 0, to: Date.now() + 1, includeStand: true });
   const events = bundle!.events;
   const rejectedTransitions = events.filter((event) => event.kind === "transition_rejected").length;
-  let questions = 0;
-  try {
-    const rows = await bb.sdk.threads.events.list({ threadId: run.manager_thread_id, order: "asc", limit: 1000 });
-    questions = rows.filter((row) => ASK_PATTERN.test(JSON.stringify(row))).length;
-  } catch {
-    questions = 0;
-  }
+  const log = await readAllEvents(bb, run.manager_thread_id);
+  if (!log.ok) return { ok: false, error: log.error };
+  const questions = log.rows.filter((row) => ASK_PATTERN.test(JSON.stringify(row))).length;
   const attention = events.filter((event) => event.kind === "attention_raised").length;
   const interventions = attention + questions;
   const evaluated = await evaluateRole({

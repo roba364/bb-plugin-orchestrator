@@ -42,6 +42,7 @@ async function gradedPlanner(extra = "") {
   const harness = await activate();
   await seedProject(harness, "ORT", LAUNCHER_PROJECT);
   ortEnvironment();
+  harness.sdk.stub("threads.events.list", () => []);
   const started = await harness.runCli(["ab", "run", "planner", "claude-opus-5-5-medium", "--case", "k1", "--repeat", "1"], LAUNCHER);
   expect(started.exitCode, String(started.stderr)).toBe(0);
   const json = JSON.parse(String(started.stdout).split("\n").filter((line) => line.startsWith("{")).at(-1)!) as { runId: string; threadId: string };

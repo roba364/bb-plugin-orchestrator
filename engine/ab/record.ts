@@ -7,22 +7,13 @@ import { buildMetrics } from "../retro/metrics";
 import { computeRunTiming } from "../retro/timing";
 import { collectRunCost } from "./collect";
 import { loadStandConfig, resultPath } from "./config";
+import { readAllEvents } from "./events";
 import { evaluateRole, type Observation } from "./evaluate";
 import { gradeOfRun, GRADED_ROLES } from "./grade";
 import type { RunPayload } from "./start";
 import { resultRecord, type AbRole, type ResultRecord } from "./types";
 
-const EVENT_LIMIT = 1000;
 const INTERVENTION_KINDS = new Set(["attention_raised", "resumed_by_owner"]);
-
-async function threadEventTexts(context: EngineContext, threadId: string): Promise<string[]> {
-  try {
-    const rows = await context.bb.sdk.threads.events.list({ threadId, order: "asc", limit: EVENT_LIMIT });
-    return rows.map((row) => JSON.stringify((row as { data?: unknown }).data ?? row));
-  } catch {
-    return [];
-  }
-}
 
 export async function collectRecord(
   context: EngineContext,
@@ -41,7 +32,9 @@ export async function collectRecord(
   const steps = store.listSteps(runId);
   const step = steps.filter((entry) => entry.role === payload.role && !entry.thread_id.startsWith("frozen:")).at(-1);
   if (!step) return { ok: false, error: `run ${runId} has no ${payload.role} step` };
-  const events = await threadEventTexts(context, step.thread_id);
+  const log = await readAllEvents(context.bb, step.thread_id);
+  if (!log.ok) return { ok: false, error: log.error };
+  const events = log.rows.map((row) => JSON.stringify((row as { data?: unknown }).data ?? row));
   const graded = (GRADED_ROLES as readonly string[]).includes(payload.role);
   const grade = graded ? gradeOfRun(context, runId) : undefined;
   if (graded && (!grade || grade.payload.status !== "graded")) {

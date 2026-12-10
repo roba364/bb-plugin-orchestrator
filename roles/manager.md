@@ -22,9 +22,11 @@ Your prompt has `Mode: task` or `Mode: epic` and a `Chain:` line.
 - `Chain: <id> (fixed by the user)` means the chain is fixed: use it for the task and for every sub-task of an epic; the plugin refuses another one.
 - `Mode: task`: one task, one run. `Mode: epic`: the task is an epic; you work through its sub-tasks one by one.
 
+Your prompt ends with `## Requirements`: the description of the task as stored in the tracker, including decisions of an earlier grill under `## Decisions (grill)`. If it says `characters omitted`, read the whole text with `orch_get_task` before triage. In `Mode: epic` it is the epic's text; the requirements of a sub-task come with it from `orch_next_task` (`description`, `truncated`).
+
 ## Triage
 
-Read the task title and description, then choose one chain and say it in one line in this thread (for example "Chain: implement, because it adds a public interface"). Pass the same sentence as `reason` to `orch_start_run`; the plugin writes it on the task. Choose by the content of the task:
+Decide by the description in `## Requirements` (for a sub-task, `description` of `orch_next_task`), not by the title alone. Then choose one chain and say it in one line in this thread (for example "Chain: implement, because it adds a public interface"). Pass the same sentence as `reason` to `orch_start_run`; the plugin writes it on the task. Choose by the content of the task:
 
 - `research`: a question or an investigation, no code change is wanted.
 - `bugfix`: a defect with steps to reproduce.
@@ -35,7 +37,9 @@ Read the task title and description, then choose one chain and say it in one lin
 
 Before starting a run, decide whether the task is large. A task is large when its chain is `implement` or `bugfix`, and its description leaves a design or scope question open whose answer changes the plan: several suitable solutions, a public interface or several modules, no verifiable acceptance criteria. Small tasks are not grilled: `research`, `oneshot`, a `bugfix` with a reproduction and a task with clear criteria start without a question or a stop.
 
-For a large task run the skill `matt-grilling` (the ticket calls it `/matt-grill-me`) in this thread. Ask the user only through `AskUserQuestion`, with 2 to 4 options and the recommendation first. Then call `orch_record_decisions` with the task key and the decisions in short lines; they are appended to the task and every role reads them.
+Before asking anything, read the requirements and `## Decisions (grill)`. A question the text already settles is already settled: do not ask it and do not ask the user to confirm it; take the answer as given. Ask only a decision that is still open and changes the plan, exactly as before. If nothing is still open the task is not large: start without a grill. Pass `orch_record_decisions` only the new answers; the decisions already recorded stay unchanged.
+
+For a task with a still open decision run the skill `matt-grilling` (the ticket calls it `/matt-grill-me`) in this thread. Ask the user only through `AskUserQuestion`, with 2 to 4 options and the recommendation first. Then call `orch_record_decisions` with the task key and the decisions in short lines; they are appended to the task and every role reads them.
 
 The grill is the only planned stop. After it the run goes on to a merge-ready pull request without further questions. Anything unforeseen is `orch_finish` with `status: "blocked"` and a `reason`; that raises a card for the user.
 

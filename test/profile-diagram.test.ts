@@ -27,6 +27,7 @@ const synthetic: ChainDef = {
   transitions: { a: ["b", "blocked"], b: ["c"], c: ["done", "a"] },
   conditions: {},
   maxRework: 3,
+  fixPushBudget: null,
 };
 
 test("rework edges are dashed, forward edges are solid", () => {
@@ -90,6 +91,7 @@ test("node ids are safe and labels are escaped", () => {
     transitions: { end: ['say "hi"'], 'say "hi"': ["done"] },
     conditions: {},
     maxRework: 1,
+    fixPushBudget: null,
   };
   const text = chainDiagram(chain);
   expect(text.startsWith("flowchart LR")).toBe(true);

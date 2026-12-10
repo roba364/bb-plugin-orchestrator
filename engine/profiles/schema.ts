@@ -30,6 +30,7 @@ export type ChainDef = {
   transitions: Record<string, string[]>;
   conditions: Record<string, string>;
   maxRework: number;
+  fixPushBudget: number | null;
 };
 
 const fieldSpec = z.strictObject({
@@ -58,6 +59,7 @@ export const chainSpec = z.strictObject({
   states: z.array(z.string().min(1)).min(1),
   terminals: z.array(z.string()),
   max_rework: z.number().int().min(0),
+  fix_push_budget: z.number().int().min(1).optional(),
   transitions: z.record(
     z.string(),
     z.array(

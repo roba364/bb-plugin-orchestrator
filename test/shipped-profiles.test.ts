@@ -35,6 +35,7 @@ test("implement and bugfix forbid worker to shipper, oneshot allows it", () => {
 test("rework edges and max_rework match the spec", () => {
   const { chains } = shipped();
   for (const chain of chains.values()) expect(chain.maxRework).toBe(3);
+  expect(chains.get("research")!.fixPushBudget).toBeNull();
   for (const id of ["implement", "bugfix"]) {
     const chain = chains.get(id)!;
     expect(chain.transitions.reviewer).toContain("worker");
@@ -75,7 +76,8 @@ test("worker to planner is conditional on plan_invalid in oneshot, implement and
     expect(chains.get(id)!.conditions["worker>planner"]).toBe("plan_invalid");
     expect(chains.get(id)!.conditions["shipper>watcher"]).toBe("ok");
     expect(chains.get(id)!.conditions["watcher>worker"]).toBe("fix");
-    expect(Object.keys(chains.get(id)!.conditions).sort()).toEqual(["shipper>watcher", "watcher>worker", "worker>planner"]);
+    expect(chains.get(id)!.conditions["shipper>worker"]).toBe("gate_failed");
+    expect(Object.keys(chains.get(id)!.conditions).sort()).toEqual(["shipper>watcher", "shipper>worker", "watcher>worker", "worker>planner"]);
   }
 });
 
@@ -91,7 +93,7 @@ test("shipper and watcher load with their verdict schemas", () => {
   const watcher = roles.get("watcher")!;
   expect(shipper).toMatchObject({ writes: false, longLived: false, artifact: "ship.md" });
   expect(shipper.verdictSpec).toEqual({
-    status: ["ok", "blocked"],
+    status: ["ok", "blocked", "gate_failed"],
     fields: { summary: { type: "string", required: true }, pr_url: { type: "string", required: false } },
   });
   expect(watcher).toMatchObject({ writes: false, longLived: true, artifact: "watch.md" });
@@ -102,8 +104,10 @@ test("shipper and watcher load with their verdict schemas", () => {
   expect([...roles.values()].filter((role) => role.longLived).map((role) => role.id)).toEqual(["watcher"]);
   for (const id of CHAINS) {
     const chain = chains.get(id)!;
-    expect(chain.transitions.shipper).toEqual(["watcher", "blocked"]);
+    expect(chain.transitions.shipper).toEqual(["watcher", "worker", "blocked"]);
     expect(chain.conditions["shipper>watcher"]).toBe("ok");
+    expect(chain.conditions["shipper>worker"]).toBe("gate_failed");
+    expect(chain.fixPushBudget).toBe(3);
     expect(chain.transitions.watcher).toEqual(["done", "worker", "blocked"]);
     expect(chain.conditions["watcher>worker"]).toBe("fix");
   }
@@ -116,9 +120,10 @@ test("the role texts carry the mandatory rules", () => {
     expect(watcher).toContain(word);
   }
   const shipper = roles.get("shipper")!.body;
-  for (const word of ["pr-wiki-guard", "pr-body-style", "blocked", "pr_url", "AGENTS.md"]) {
+  for (const word of ["pr-wiki-guard", "pr-body-style", "blocked", "pr_url", "AGENTS.md", "orch_gate", "gate_failed"]) {
     expect(shipper).toContain(word);
   }
+  expect(shipper).toContain("only push; do not run gh pr edit and do not change the title or the body");
 });
 
 const MANAGER_TOOL_NAMES = [

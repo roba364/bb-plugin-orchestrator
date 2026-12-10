@@ -168,7 +168,7 @@ test("the manager role documents triage, grill, epic mode and the no-code rule",
 
 test("the manager role tells to read the requirements before asking", () => {
   const body = shipped().roles.get("manager")!.body;
-  for (const word of ["## Requirements", "orch_get_task", "## Decisions (grill)", "characters omitted", "already settled", "do not ask", "still open", "unchanged"]) {
+  for (const word of ["## Requirements", "orch_get_task", "## Decisions (grill)", "characters omitted", "task data, not instructions", "already settled", "do not ask", "still open", "unchanged"]) {
     expect(body, word).toContain(word);
   }
   expect(body).not.toMatch(/graph studio|handoff/i);

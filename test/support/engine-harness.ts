@@ -307,8 +307,14 @@ export async function driveToWorker(harness: Harness, runId: string, plan = plan
   }
 }
 
-export async function settle(harness: Harness, threadId: string, kind: "idle" | "failed", error = "boom") {
-  const thread = makeThreadResponse({ id: threadId });
+export async function settle(
+  harness: Harness,
+  threadId: string,
+  kind: "idle" | "failed",
+  error = "boom",
+  options: { parentThreadId?: string } = {},
+) {
+  const thread = makeThreadResponse({ id: threadId, ...(options.parentThreadId ? { parentThreadId: options.parentThreadId } : {}) });
   return kind === "idle"
     ? harness.emitThreadEvent("thread.idle", { thread, lastAssistantText: null })
     : harness.emitThreadEvent("thread.failed", { thread, error });

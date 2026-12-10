@@ -18,6 +18,7 @@ import {
 } from "./context";
 import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
+import { adoptSpawn, beginSpawn } from "./spawns";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
@@ -312,11 +313,13 @@ export function registerTools(context: EngineContext): void {
             ).task
           : null;
         let spawned;
+        let intent;
         try {
           const environment = await awaitReadyEnvironment(
             bb,
             await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
           );
+          intent = beginSpawn(context, run, role.id);
           spawned = await bb.sdk.threads.spawn({
             projectId: run.project_id,
             parentThreadId: run.manager_thread_id,
@@ -344,13 +347,13 @@ export function registerTools(context: EngineContext): void {
               prUrl: run.pr_url,
             }),
             parentNotifications: "off",
-            pluginMetadata: { role: role.id, runId: run.id },
+            pluginMetadata: { role: role.id, runId: run.id, spawnId: intent.id },
           });
         } catch (error) {
           return fail(`could not start ${roleId}: ${reason(error)}`);
         }
-        const step = store.startStep(run.id, role.id, spawned.id);
-        store.recordEvent(run.id, "step_started", { role: role.id, threadId: spawned.id, attempt: step.attempt });
+        const step = adoptSpawn(context, intent, spawned.id);
+        if (!step) return fail(`could not register the step of ${roleId}; the run needs review`);
         return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
       } finally {
         release();

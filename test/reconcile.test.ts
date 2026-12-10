@@ -114,7 +114,7 @@ test("reported steps and finished runs are not polled", async () => {
   const scout = await spawnRole(harness, first.runId, "scout");
   await reportRole(harness, scout, "scout");
   const { calls } = await reload(harness, ({ threadId }) => ({ id: threadId, status: "idle", runtime: runtime("idle") }));
-  expect(calls).toEqual([]);
+  expect(calls.filter((threadId) => threadId !== "thr-1")).toEqual([]);
 });
 
 test("a blocked run is not polled", async () => {

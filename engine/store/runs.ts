@@ -179,6 +179,10 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     db.prepare("UPDATE orch_runs SET merged_at = ? WHERE id = ?").run(mergedAt, runId);
   }
 
+  function listActiveRuns(): RunRow[] {
+    return db.prepare("SELECT * FROM orch_runs WHERE status = 'active' ORDER BY created_at, rowid").all() as RunRow[];
+  }
+
   function listWatchingRuns(): RunRow[] {
     return db
       .prepare(
@@ -565,6 +569,7 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     setPlanSha,
     setPrUrl,
     setMergedAt,
+    listActiveRuns,
     listWatchingRuns,
     deliveredKeys,
     markDelivered,

@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import { attentionOf } from "./attention";
+import { MAX_MANAGER_RECOVERIES } from "./manager-recovery";
 import { HANDOFF_OWNER_ACTION, MAX_HANDOFF_ATTEMPTS } from "./handoff";
 import type { LoadResult } from "./profiles/load";
 import type { EventRow, RunRow, StepRow } from "./store/runs";
@@ -138,6 +139,7 @@ export function buildRunView({ run, steps, events, reworks, profiles, title }: R
     finishedAt: run.finished_at,
     usage: sumUsage(steps),
     delivery: deliveryOf(steps),
+    recovery: { count: run.recovery_count, max: MAX_MANAGER_RECOVERIES },
     attention: attentionOf(run),
     history: historyOf(steps),
     reworks: reworks.map(({ loop, count }) => ({ loop, count, max })),

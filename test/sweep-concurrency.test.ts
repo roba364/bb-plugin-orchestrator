@@ -27,7 +27,9 @@ test("an ordinary failed event and the sweep settle the step once", async () => 
     received.push(managerLine(input));
     return {};
   });
-  h.sdk.stub("threads.get", ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId, status: "error" }));
+  h.sdk.stub("threads.get", ({ threadId }: { threadId: string }) =>
+    makeThreadResponse({ id: threadId, status: threadId === "thr-1" ? "active" : "error" }),
+  );
   await Promise.all([settle(h, scout, "failed", "boom"), h.runSchedule("orch-sweep"), h.runService("orch-reconcile").done]);
   const run = await getRun(h, runId);
   expect(failed(run)).toHaveLength(1);
@@ -48,7 +50,9 @@ test("an early event and the orphan adoption settle the step once", async () => 
     threads: created.map((entry) => ({ threadId: entry.id, metadata: entry.metadata })),
   }));
   h.sdk.stub("threads.getPluginMetadata", () => created[0]!.metadata);
-  h.sdk.stub("threads.get", ({ threadId }: { threadId: string }) => makeThreadResponse({ id: threadId, status: "error" }));
+  h.sdk.stub("threads.get", ({ threadId }: { threadId: string }) =>
+    makeThreadResponse({ id: threadId, status: threadId === "thr-1" ? "active" : "error" }),
+  );
   const received: string[] = [];
   h.sdk.stub("threads.send", (input: unknown) => {
     received.push(managerLine(input));

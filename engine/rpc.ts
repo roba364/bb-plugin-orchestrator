@@ -45,6 +45,7 @@ const runViewSchema = z.object({
     nextAttemptAt: z.number().nullable(),
     ownerAction: z.string().nullable(),
   }),
+  recovery: z.object({ count: z.number(), max: z.number() }),
   attention: z
     .object({ kind: z.string(), reason: z.string(), action: z.string(), at: z.number() })
     .nullable(),
@@ -178,6 +179,7 @@ export function registerRpc(context: EngineContext): void {
       for (const step of store.listUndeliveredHandoffs().filter((entry) => entry.run_id === run.id)) {
         store.resetHandoff(step.id);
       }
+      store.resetRecovery(run.id);
       clearAttention(context, run.id);
       store.recordEvent(run.id, "resumed_by_owner", {});
       await sweepRun(context, run.id);

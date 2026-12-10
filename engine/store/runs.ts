@@ -17,6 +17,7 @@ export type ManagerRow = {
   dirty_sig: string | null;
   checkout_base_ref: string | null;
   replaced_by: string | null;
+  requested_at: number | null;
   created_at: number;
 };
 
@@ -139,6 +140,29 @@ export type NewRun = {
   baseSha?: string | null;
 };
 
+export type CiRunRow = {
+  databaseId: string;
+  conclusion: string | null;
+  status: string;
+  headSha: string | null;
+  workflowName: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+};
+
+export type CiSnapshotRow = { run_id: string; fetched_at: number; ok: number; error: string | null };
+
+export type CiStoredRun = {
+  run_id: string;
+  database_id: string;
+  conclusion: string | null;
+  status: string;
+  head_sha: string | null;
+  workflow_name: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
 export type RunStoreOptions = { onEvent?: (runId: string, eventId: number, kind: string) => void };
 
 export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
@@ -153,12 +177,13 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       checkoutBaseSha?: string | null;
       checkoutBaseRef?: string | null;
       taskId?: string | null;
+      requestedAt?: number | null;
     } = { epic: false, fixedChain: null },
   ): void {
     db.prepare(
       `INSERT OR REPLACE INTO orch_managers
-         (thread_id, project_id, task_key, task_id, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (thread_id, project_id, task_key, task_id, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, requested_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       threadId,
       projectId,
@@ -169,6 +194,7 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       options.checkoutEnvId ?? null,
       options.checkoutBaseSha ?? null,
       options.checkoutBaseRef ?? null,
+      options.requestedAt ?? null,
       Date.now(),
     );
   }
@@ -727,7 +753,95 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       .all(runId) as EventRow[];
   }
 
+  function requestStartFor(taskIds: string[]): { at: number; source: "requested" | "manager_created" } | null {
+    if (taskIds.length === 0) return null;
+    const marks = taskIds.map(() => "?").join(", ");
+    const row = db
+      .prepare(
+        `SELECT MIN(requested_at) AS requested, MIN(created_at) AS created, COUNT(*) AS total
+         FROM orch_managers WHERE task_id IN (${marks})`,
+      )
+      .get(...taskIds) as { requested: number | null; created: number | null; total: number };
+    if (row.total === 0) return null;
+    if (row.requested !== null) return { at: row.requested, source: "requested" };
+    return { at: row.created!, source: "manager_created" };
+  }
+
+  function saveCiSnapshot(
+    runId: string,
+    snapshot: { fetchedAt: number; ok: boolean; error: string | null; runs: CiRunRow[] },
+  ): void {
+    db.transaction(() => {
+      db.prepare("DELETE FROM orch_ci_runs WHERE run_id = ?").run(runId);
+      const insert = db.prepare(
+        `INSERT INTO orch_ci_runs (run_id, database_id, conclusion, status, head_sha, workflow_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const entry of snapshot.runs) {
+        insert.run(runId, entry.databaseId, entry.conclusion, entry.status, entry.headSha, entry.workflowName, entry.createdAt, entry.updatedAt);
+      }
+      db.prepare(
+        `INSERT INTO orch_ci_snapshots (run_id, fetched_at, ok, error) VALUES (?, ?, ?, ?)
+         ON CONFLICT(run_id) DO UPDATE SET fetched_at = excluded.fetched_at, ok = excluded.ok, error = excluded.error`,
+      ).run(runId, snapshot.fetchedAt, snapshot.ok ? 1 : 0, snapshot.error);
+    })();
+  }
+
+  function ciSnapshot(runId: string): CiSnapshotRow | undefined {
+    return db.prepare("SELECT * FROM orch_ci_snapshots WHERE run_id = ?").get(runId) as CiSnapshotRow | undefined;
+  }
+
+  function listCiRuns(runId: string): CiStoredRun[] {
+    return db
+      .prepare("SELECT * FROM orch_ci_runs WHERE run_id = ? ORDER BY created_at, database_id")
+      .all(runId) as CiStoredRun[];
+  }
+
+  function listRunsInWindow(from: number, to: number): RunRow[] {
+    return db
+      .prepare("SELECT * FROM orch_runs WHERE created_at >= ? AND created_at < ? ORDER BY created_at, rowid")
+      .all(from, to) as RunRow[];
+  }
+
+  function listPrRunsWithoutCiSnapshot(runIds: string[]): RunRow[] {
+    if (runIds.length === 0) return [];
+    const marks = runIds.map(() => "?").join(", ");
+    return db
+      .prepare(
+        `SELECT * FROM orch_runs
+         WHERE id IN (${marks}) AND pr_url IS NOT NULL AND status IN ('done', 'blocked', 'failed')
+           AND NOT EXISTS (SELECT 1 FROM orch_ci_snapshots s WHERE s.run_id = orch_runs.id)
+         ORDER BY created_at, rowid`,
+      )
+      .all(...runIds) as RunRow[];
+  }
+
+  function managersOfTasks(taskIds: string[]): ManagerRow[] {
+    if (taskIds.length === 0) return [];
+    const marks = taskIds.map(() => "?").join(", ");
+    return db
+      .prepare(`SELECT * FROM orch_managers WHERE task_id IN (${marks}) ORDER BY created_at, rowid`)
+      .all(...taskIds) as ManagerRow[];
+  }
+
+  function addRetroThread(threadId: string): void {
+    db.prepare("INSERT OR IGNORE INTO orch_retro_threads (thread_id) VALUES (?)").run(threadId);
+  }
+
+  function isRetroThread(threadId: string): boolean {
+    return db.prepare("SELECT 1 FROM orch_retro_threads WHERE thread_id = ?").get(threadId) !== undefined;
+  }
+
   return {
+    requestStartFor,
+    saveCiSnapshot,
+    ciSnapshot,
+    listCiRuns,
+    listRunsInWindow,
+    listPrRunsWithoutCiSnapshot,
+    managersOfTasks,
+    addRetroThread,
+    isRetroThread,
     createManager,
     setDirtySig,
     getManager,

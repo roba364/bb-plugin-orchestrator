@@ -379,3 +379,84 @@ test("old runs stay readable after the gate migration and orch_gates takes only 
   for (const state of ["running", "green", "red", "lost"]) insert.run(`g-${state}`, state);
   expect(() => insert.run("g-bad", "done")).toThrow();
 });
+
+test("databases of the previous shape gain the retro tables and the request start column", () => {
+  const db = new Database(":memory:");
+  const before = ENGINE_MIGRATIONS.findIndex((statement) => statement.includes("pr_text_sha"));
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, before + 1).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  db.prepare("INSERT INTO orch_managers (thread_id, project_id, task_key, created_at) VALUES ('thr-old', 'p', 'OR-1', 5)").run();
+  migrateEngine(db);
+  migrateEngine(db);
+  const store = createRunStore(db);
+  expect(store.getManager("thr-old")).toMatchObject({ requested_at: null, created_at: 5 });
+  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+    (row) => row.name,
+  );
+  for (const name of [
+    "orch_ci_runs",
+    "orch_ci_snapshots",
+    "orch_retro_epic",
+    "orch_retro_cards",
+    "orch_retro_cases",
+    "orch_retro_runs",
+    "orch_retro_checks",
+    "orch_retro_threads",
+  ]) {
+    expect(tables).toContain(name);
+  }
+  const card = db.prepare(
+    "INSERT INTO orch_retro_cards (id, dedup_key, task_id, state, fields_json, profile_version, baseline_json, created_at) VALUES (?, 'k', 't', ?, '{}', 'v', '{}', 1)",
+  );
+  card.run("c1", "filed");
+  expect(() => card.run("c2", "filed")).toThrow();
+  expect(() => card.run("c3", "creating")).toThrow();
+  db.prepare("UPDATE orch_retro_cards SET state = 'closed' WHERE id = 'c1'").run();
+  expect(() => card.run("c4", "filed")).not.toThrow();
+  store.addRetroThread("thr-retro");
+  expect(store.isRetroThread("thr-retro")).toBe(true);
+  expect(store.isRetroThread("thr-other")).toBe(false);
+});
+
+test("the request start is the earliest capture across the Managers of the task and its epic", () => {
+  const db = new Database(":memory:");
+  migrateEngine(db);
+  const store = createRunStore(db);
+  const manager = (thread: string, key: string, taskId: string, requestedAt: number | null) => {
+    store.createManager(thread, "p", key, { epic: false, fixedChain: null, taskId, ...(requestedAt === null ? {} : { requestedAt }) });
+  };
+  manager("thr-a", "OR-2", "t2", 300);
+  manager("thr-b", "OR-2", "t2", 900);
+  manager("thr-epic", "OR-1", "t1", 100);
+  expect(store.requestStartFor(["t2"])).toEqual({ at: 300, source: "requested" });
+  expect(store.requestStartFor(["t2", "t1"])).toEqual({ at: 100, source: "requested" });
+  expect(store.requestStartFor(["none"])).toBeNull();
+  db.prepare("UPDATE orch_managers SET requested_at = NULL").run();
+  const fallback = store.requestStartFor(["t2"]);
+  expect(fallback?.source).toBe("manager_created");
+});
+
+test("CI snapshots are stored per run and replaced as a whole", () => {
+  const db = new Database(":memory:");
+  migrateEngine(db);
+  const store = createRunStore(db);
+  const row = (id: string, conclusion: string | null, status = "completed") => ({
+    databaseId: id,
+    conclusion,
+    status,
+    headSha: "h",
+    workflowName: "ci",
+    createdAt: "2026-12-10T10:00:00Z",
+    updatedAt: "2026-12-10T10:05:00Z",
+  });
+  expect(store.ciSnapshot("r1")).toBeUndefined();
+  store.saveCiSnapshot("r1", { fetchedAt: 10, ok: true, error: null, runs: [row("1", "success"), row("2", "failure")] });
+  store.saveCiSnapshot("r1", { fetchedAt: 20, ok: true, error: null, runs: [row("1", "success")] });
+  expect(store.ciSnapshot("r1")).toMatchObject({ fetched_at: 20, ok: 1 });
+  expect(store.listCiRuns("r1")).toHaveLength(1);
+  store.saveCiSnapshot("r2", { fetchedAt: 30, ok: false, error: "boom", runs: [] });
+  expect(store.ciSnapshot("r2")).toMatchObject({ ok: 0, error: "boom" });
+});

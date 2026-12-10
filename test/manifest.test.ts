@@ -10,4 +10,5 @@ test("declares the orchestrator plugin with the orchestrator skill", () => {
   });
   expect(manifest.bb.skills).toEqual(["skills"]);
   expect(existsSync("skills/orchestrator/SKILL.md")).toBe(true);
+  expect(existsSync("skills/orchestrator-retro/SKILL.md")).toBe(true);
 });

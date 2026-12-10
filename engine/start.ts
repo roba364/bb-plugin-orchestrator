@@ -10,10 +10,12 @@ import {
   type TrackerTask,
 } from "./context";
 import { currentRef } from "./checkout";
+import { lookupRetroEpic } from "./retro/epic";
 import { spawnManager } from "./manager-spawn";
 import { headOf } from "./scope";
 
 const TASK_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
+const RETRO_LITERAL = /^\s*ORCH-RETRO\s*$/i;
 const TITLE_LIMIT = 80;
 const USAGE = "usage: bb orchestrator start [--chain <id>] <TASK-KEY | EPIC-KEY | text>";
 
@@ -116,9 +118,21 @@ export async function runStart(
 
   let task: TrackerTask | null;
   let fromText = false;
-  if (TASK_KEY.test(parsed.target)) {
-    task = await findTask(context, parsed.target);
-    if (!task) return refuse(`task ${parsed.target} not found in the orchestrator tracker`);
+  let targetKey = parsed.target;
+  if (RETRO_LITERAL.test(parsed.target)) {
+    const lookup = await lookupRetroEpic(context);
+    if (lookup.kind === "none") return refuse("no ORCH-RETRO epic yet: run /orchestrator-retro first");
+    if (lookup.kind === "many") {
+      return refuse(`several ORCH-RETRO epics exist (${lookup.keys.join(", ")}); start one of them by its key`);
+    }
+    if (!(await isEpic(context, lookup.epic))) {
+      return refuse(`the ORCH-RETRO epic ${lookup.epic.key} has no cards yet: run /orchestrator-retro first`);
+    }
+    targetKey = lookup.epic.key;
+  }
+  if (TASK_KEY.test(targetKey)) {
+    task = await findTask(context, targetKey);
+    if (!task) return refuse(`task ${targetKey} not found in the orchestrator tracker`);
     const active = context.store.activeRunForTask(task);
     if (active) {
       return refuse(

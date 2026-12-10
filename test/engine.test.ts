@@ -54,7 +54,7 @@ test("tool exposure follows the thread role", async () => {
     pluginMetadata: {},
   } as any);
   expect(plain.tools).toEqual([]);
-  expect(plain.skills).toEqual(["orchestrator"]);
+  expect(plain.skills).toEqual(["orchestrator", "orchestrator-retro"]);
 });
 
 test("start launches a Manager with the manager role settings", async () => {

@@ -25,4 +25,4 @@ export function parseEvents(events: EventRow[]): ParsedEvent[] {
   }));
 }
 
-export const RETRO_TOOLS = ["orch_metrics", "orch_run_case"];
+export const RETRO_TOOLS = ["orch_metrics", "orch_run_case", "orch_retro_file", "orch_retro_verify"];

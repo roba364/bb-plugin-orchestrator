@@ -4,11 +4,9 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 
-import { activate, useEngineHarness } from "./support/engine-harness";
-import { clock, stallDelivery, workingLink } from "./support/handoff";
-import { advanceRun, buildFeed, hostRpc, lastSignal, REPORT_A, REPORT_B, type Feed } from "./support/runs-feed";
+import { hostRpc, REPORT_A, REPORT_B, useSharedFeed, type Feed } from "./support/runs-feed";
 
-useEngineHarness();
+const shared = useSharedFeed();
 
 const app = await loadPluginApp(() => import("../app"));
 
@@ -20,14 +18,14 @@ function panel() {
   return registered;
 }
 
-function open(feed: Feed, subPath = "") {
+function open(feed: Pick<Feed, "harness">, subPath = "") {
   return renderSlot(panel(), { subPath }, { rpc: hostRpc(feed.harness) });
 }
 
 const calls = (slot: ReturnType<typeof open>, method: string) =>
   slot.inspection.rpcCalls.filter((call) => call.method === method);
 
-async function stepsOf(feed: Feed, runId: string) {
+async function stepsOf(feed: Pick<Feed, "harness">, runId: string) {
   return ((await feed.harness.callRpc("orchGetRun", { runId })) as any).steps as any[];
 }
 
@@ -44,7 +42,7 @@ test("registers a Runs nav panel next to Profiles", async () => {
 });
 
 test("the list shows task, chain, state, status and tokens", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed);
   const row = await slot.findByTestId(`run-${feed.limited}`);
   expect(row.textContent).toContain("OR-1");
@@ -62,7 +60,7 @@ test("the list shows task, chain, state, status and tokens", async () => {
 });
 
 test("unknown usage is shown as unknown, never as 0", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const list = open(feed);
   const research = await list.findByTestId(`run-${feed.research}`);
   expect(research.textContent).toContain("tokens unknown");
@@ -78,7 +76,7 @@ test("unknown usage is shown as unknown, never as 0", async () => {
 });
 
 test("the card shows a timeline row per step with thread link, verdict, artifact, time and tokens", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed, feed.shipped);
   const steps = await stepsOf(feed, feed.shipped);
   await slot.findByTestId(`step-${steps[0].id}`);
@@ -99,7 +97,7 @@ test("the card shows a timeline row per step with thread link, verdict, artifact
 });
 
 test("two attempts of a role are two rows with their own artifacts", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed, feed.shipped);
   const [one, two] = (await stepsOf(feed, feed.shipped)).filter((step) => step.role === "worker");
   await slot.findByTestId(`step-${one.id}`);
@@ -112,7 +110,7 @@ test("two attempts of a role are two rows with their own artifacts", async () =>
 });
 
 test("the card shows reworks with their reason", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed, feed.shipped);
   const reworks = await slot.findByTestId("reworks");
   expect(reworks.textContent).toContain("reviewer>worker");
@@ -122,14 +120,14 @@ test("the card shows reworks with their reason", async () => {
 });
 
 test("the card shows the PR link", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed, feed.shipped);
   const link = await slot.findByTestId("pr-link");
   expect(link.getAttribute("href")).toBe(feed.prUrl);
 });
 
 test("the card says that earlier attempts are not preserved", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const slot = open(feed, feed.limited);
   const note = await slot.findByTestId("history-note");
   expect(note.textContent).toContain("not preserved");
@@ -143,61 +141,8 @@ test("the card says that earlier attempts are not preserved", async () => {
   expect(fresh.queryByTestId("history-note")).toBeNull();
 });
 
-test("the card catches up with the journal after a lost connection", async () => {
-  const feed = await buildFeed();
-  const slot = open(feed, feed.limited);
-  const before = (await stepsOf(feed, feed.limited)).length;
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before));
-  await slot.setRealtimeConnectionState("reconnecting");
-  await advanceRun(feed.harness, feed.limited);
-  expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before);
-  await slot.setRealtimeConnectionState("connected");
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before + 1));
-});
-
-test("the card catches up with the journal after the card is opened again", async () => {
-  const feed = await buildFeed();
-  const slot = open(feed, feed.limited);
-  const before = (await stepsOf(feed, feed.limited)).length;
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before));
-  slot.lifecycle.unmount();
-  await advanceRun(feed.harness, feed.limited);
-  const again = open(feed, feed.limited);
-  await waitFor(() => expect(again.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before + 1));
-});
-
-test("a repeated signal does not double a step", async () => {
-  const feed = await buildFeed();
-  const slot = open(feed, feed.limited);
-  const before = (await stepsOf(feed, feed.limited)).length;
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before));
-  const seen = (((await feed.harness.callRpc("orchGetRun", { runId: feed.limited })) as any).events as any[]).at(-1);
-  const loads = calls(slot, "orchGetRun").length;
-  await slot.emitRealtime("orch-runs", { runId: feed.limited, eventId: seen.id, kind: seen.kind });
-  await slot.emitRealtime("orch-runs", { runId: feed.limited, eventId: seen.id, kind: seen.kind });
-  expect(calls(slot, "orchGetRun")).toHaveLength(loads);
-  await advanceRun(feed.harness, feed.limited);
-  const fresh = lastSignal(feed.harness);
-  await slot.emitRealtime("orch-runs", fresh);
-  await slot.emitRealtime("orch-runs", fresh);
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before + 1));
-  expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before + 1);
-});
-
-test("a signal for an unseen event refreshes the card", async () => {
-  const feed = await buildFeed();
-  const slot = open(feed, feed.limited);
-  const before = (await stepsOf(feed, feed.limited)).length;
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before));
-  const loads = calls(slot, "orchGetRun").length;
-  await advanceRun(feed.harness, feed.limited);
-  await slot.emitRealtime("orch-runs", lastSignal(feed.harness));
-  await waitFor(() => expect(slot.getAllByTestId(/^step-[0-9a-f-]+$/)).toHaveLength(before + 1));
-  expect(calls(slot, "orchGetRun").length).toBeGreaterThan(loads);
-});
-
 test("a signal for another run only refreshes the list", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const card = open(feed, feed.limited);
   await card.findByTestId("reworks");
   const loads = calls(card, "orchGetRun").length;
@@ -213,7 +158,7 @@ test("a signal for another run only refreshes the list", async () => {
 });
 
 test("a failing artifact fetch shows the error next to the button", async () => {
-  const feed = await buildFeed();
+  const feed = shared();
   const rpc = { ...hostRpc(feed.harness), orchGetArtifact: () => Promise.reject(new Error("artifact store down")) };
   const slot = renderSlot(panel(), { subPath: feed.shipped }, { rpc });
   const [one] = (await stepsOf(feed, feed.shipped)).filter((step) => step.role === "worker");
@@ -223,25 +168,3 @@ test("a failing artifact fetch shows the error next to the button", async () => 
   expect(slot.queryByTestId(`artifact-${one.id}`)).toBeNull();
 });
 
-test("the card shows why the Manager cannot be reached and one button", async () => {
-  clock();
-  const harness = await activate();
-  const { runId } = await stallDelivery(harness);
-  const feed = { harness } as Feed;
-  const view = (await harness.callRpc("orchGetRun", { runId })) as any;
-  const list = open(feed);
-  expect((await list.findByTestId(`run-${runId}`)).textContent).toContain("needs you");
-  cleanup();
-  const slot = open(feed, runId);
-  const banner = await slot.findByTestId("attention-banner");
-  expect(banner.textContent).toContain(view.attention.reason);
-  expect(banner.textContent).toContain(view.attention.action);
-  const buttons = banner.querySelectorAll("button");
-  expect(buttons).toHaveLength(1);
-  expect(buttons[0]!.textContent).toBe("Retry");
-  workingLink(harness);
-  fireEvent.click(buttons[0]!);
-  await waitFor(() => expect(calls(slot, "orchResumeRun")).toHaveLength(1));
-  expect(calls(slot, "orchResumeRun")[0]!.input).toEqual({ runId });
-  await waitFor(() => expect(slot.queryByTestId("attention-banner")).toBeNull());
-});

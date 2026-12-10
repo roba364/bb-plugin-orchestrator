@@ -63,6 +63,7 @@ if (args[0] === "pr") {
 
 export type FakeGh = {
   pr(partial?: Partial<FakePr>): void;
+  prRaw(value: Record<string, unknown>): void;
   threads(list: FakeThread[]): void;
   fail(on?: boolean): void;
   failGraphql(on?: boolean): void;
@@ -84,6 +85,9 @@ export function installFakeGh(): FakeGh {
     pr(partial = {}) {
       const base: FakePr = { state: "OPEN", mergedAt: null, headRefOid: HEAD, statusCheckRollup: [] };
       writeFileSync(join(dir, "pr.json"), JSON.stringify({ ...base, ...partial }));
+    },
+    prRaw(value) {
+      writeFileSync(join(dir, "pr.json"), JSON.stringify(value));
     },
     threads(list) {
       writeFileSync(join(dir, "threads.json"), JSON.stringify(list));

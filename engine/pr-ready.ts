@@ -10,10 +10,62 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function prReadiness(view: PrView, _threads: ReviewThread[], _watcherPending: boolean): Readiness {
-  if (view.isDraft === true) return { verdict: "not_ready", reason: "draft" };
-  if (view.isDraft === false && view.mergeStateStatus === "CLEAN") return { verdict: "ready" };
-  return { verdict: "unknown" };
+type Reading = "ready" | "not_ready" | "unknown";
+
+const BAD_CONCLUSIONS = new Set(["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "CANCELLED", "ACTION_REQUIRED", "STALE"]);
+const GOOD_CONCLUSIONS = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
+const PENDING_STATUSES = new Set(["IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"]);
+const BAD_STATES = new Set(["FAILURE", "ERROR"]);
+const PENDING_STATES = new Set(["PENDING", "EXPECTED"]);
+
+function checkReading(entry: Record<string, unknown>): Reading {
+  if (entry.__typename === "CheckRun") {
+    const status = String(entry.status ?? "");
+    const conclusion = String(entry.conclusion ?? "");
+    if (status !== "COMPLETED") return PENDING_STATUSES.has(status) ? "not_ready" : "unknown";
+    if (BAD_CONCLUSIONS.has(conclusion)) return "not_ready";
+    return GOOD_CONCLUSIONS.has(conclusion) ? "ready" : "unknown";
+  }
+  if (entry.__typename === "StatusContext") {
+    const state = String(entry.state ?? "");
+    if (BAD_STATES.has(state) || PENDING_STATES.has(state)) return "not_ready";
+    return state === "SUCCESS" ? "ready" : "unknown";
+  }
+  return "unknown";
+}
+
+function checksReading(view: PrView): Reading {
+  if (!view.checksReported) return "unknown";
+  const readings = view.statusCheckRollup.map(checkReading);
+  if (readings.includes("not_ready")) return "not_ready";
+  return readings.includes("unknown") ? "unknown" : "ready";
+}
+
+function mergeStateReading(value: string | undefined): Reading {
+  if (value === "CLEAN" || value === "HAS_HOOKS") return "ready";
+  if (value === "DIRTY" || value === "BLOCKED" || value === "BEHIND" || value === "UNSTABLE" || value === "DRAFT") return "not_ready";
+  return "unknown";
+}
+
+function reviewReading(value: string | null | undefined): Reading {
+  if (value === undefined) return "unknown";
+  if (value === null || value === "" || value === "APPROVED") return "ready";
+  return value === "CHANGES_REQUESTED" || value === "REVIEW_REQUIRED" ? "not_ready" : "unknown";
+}
+
+export function prReadiness(view: PrView, threads: ReviewThread[], watcherPending: boolean): Readiness {
+  const readings: [string, Reading][] = [
+    ["draft", view.isDraft === undefined ? "unknown" : view.isDraft ? "not_ready" : "ready"],
+    ["conflicts", view.mergeable === "MERGEABLE" ? "ready" : view.mergeable === "CONFLICTING" ? "not_ready" : "unknown"],
+    ["merge_state", mergeStateReading(view.mergeStateStatus)],
+    ["review", reviewReading(view.reviewDecision)],
+    ["checks", checksReading(view)],
+    ["threads", threads.some((thread) => !thread.isResolved) ? "not_ready" : "ready"],
+    ["watcher", watcherPending ? "not_ready" : "ready"],
+  ];
+  const blocking = readings.find(([, reading]) => reading === "not_ready");
+  if (blocking) return { verdict: "not_ready", reason: blocking[0] };
+  return readings.some(([, reading]) => reading === "unknown") ? { verdict: "unknown" } : { verdict: "ready" };
 }
 
 async function retract(context: EngineContext, run: RunRow, row: ReadyRow, reason: string): Promise<void> {

@@ -243,6 +243,40 @@ files are broken the tab shows the load errors, new runs are refused, and runs i
 flight continue on the profile version they started with. The tab refreshes on
 open and with the Refresh button.
 
+## Runs tab
+
+The **Runs** panel (`/plugins/orchestrator/runs`) is read-only. The list shows the
+100 latest runs, newest first: task, chain, state, status, rework count and
+tokens. A run opens at `/plugins/orchestrator/runs/<runId>` as a timeline with one
+row per step (thread link, role settings, time, tokens, verdict, rework reason,
+artifact) plus reworks, the pull request link and the manager thread link.
+
+- **Data:** `orchListRuns`, `orchGetRun` and `orchGetArtifact` (the artifact text
+  is fetched on demand).
+- **Attempts:** a step is one role thread, so a repeated role is a separate row
+  with its own time, verdict and artifact. Since this version `orch_report` keeps
+  a snapshot of the artifact text in the database (`artifact_text`,
+  `artifact_sha256`), so an earlier `work.md` stays readable after the file is
+  overwritten. Steps closed by the engine and runs from before this version have
+  no snapshot: the card says that earlier attempts are not preserved.
+- **Tokens:** read from the role thread's `thread/tokenUsage/updated` event
+  (`bb.sdk.threads.events.list`, field `tokenUsage.total`, the lifetime total of
+  the thread) after `thread.idle`/`thread.failed` and by the reconcile service.
+  The unit is the role thread, i.e. one attempt. Three numbers are kept:
+  uncached input, cached input and output (`orch_steps.input_tokens`,
+  `cached_input_tokens`, `output_tokens`, `usage_at`). The value is replaced, not
+  added, so a redelivered event changes nothing. `unknown` means no value was
+  received; a real zero is shown as 0. With partial data the run shows
+  `N of M steps`. Retro and model comparison read the same columns through
+  `sumUsage` (`engine/usage.ts`) and the step `settings` (provider, model,
+  reasoning from the run's profile snapshot); no cost is computed.
+- **Live updates:** every journal event is published once on the `orch-runs`
+  realtime channel as `{ runId, eventId, kind }`. The channel is a hint only: the
+  panel re-reads the saved journal over RPC, ignores an `eventId` it has already
+  seen, and catches up after a reconnect or when the card is opened again.
+- **Bundle check:** `npm run check:bundle` (after `bb plugin build .`) fails when a
+  chunk name does not match `^chunks/[A-Za-z0-9_-]+\.js$`, which the host rejects.
+
 ## Tracker
 
 The plugin carries its own task and epic tracker, forked from the official BB

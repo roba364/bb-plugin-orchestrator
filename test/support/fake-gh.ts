@@ -49,6 +49,10 @@ if (args[0] === "run" && has("fail-runs.json")) {
   process.stderr.write("fake gh: run list failure\\n");
   process.exit(1);
 }
+if (args[0] === "run" && has("hang-runs.json")) {
+  const until = Date.now() + 20000;
+  while (has("hang-runs.json") && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+}
 if (args[0] === "run") {
   process.stdout.write(JSON.stringify(has("ci-runs.json") ? read("ci-runs.json") : []));
 } else if (args[0] === "pr") {
@@ -83,6 +87,7 @@ export type FakeCiRun = {
 export type FakeGh = {
   ciRuns(list: FakeCiRun[]): void;
   failRuns(on?: boolean): void;
+  hangRuns(on?: boolean): void;
   pr(partial?: Partial<FakePr>): void;
   prRaw(value: Record<string, unknown>): void;
   threads(list: FakeThread[]): void;
@@ -126,6 +131,11 @@ export function installFakeGh(): FakeGh {
     },
     failRuns(on = true) {
       const target = join(dir, "fail-runs.json");
+      if (on) writeFileSync(target, "{}");
+      else if (existsSync(target)) rmSync(target);
+    },
+    hangRuns(on = true) {
+      const target = join(dir, "hang-runs.json");
       if (on) writeFileSync(target, "{}");
       else if (existsSync(target)) rmSync(target);
     },

@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { expect, test } from "vitest";
 
 import type { EngineContext } from "../engine/context";
-import { backfillCiSnapshots, CI_BACKFILL_LIMIT } from "../engine/retro/ci";
+import { snapshotCi, backfillCiSnapshots, CI_BACKFILL_LIMIT, idleCiSnapshots } from "../engine/retro/ci";
 import { buildMetrics } from "../engine/retro/metrics";
 import { migrateEngine } from "../engine/store/migrations";
 import { createRunStore } from "../engine/store/runs";
@@ -16,6 +16,7 @@ import {
   pass,
   spawnRole,
   startRun,
+  tool,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
@@ -42,6 +43,7 @@ async function mergedRun(harness: Harness, key = "oneshot") {
   await pass(harness);
   gh.pr(readyView({ state: "MERGED", mergedAt: "2026-12-10T17:20:00Z" }));
   await pass(harness);
+  await idleCiSnapshots();
   return runId;
 }
 
@@ -153,13 +155,13 @@ test("a run blocked with a PR also gets its CI runs read", async () => {
   await spawnRole(harness, runId, "watcher");
   gh.pr(readyView({ state: "CLOSED" }));
   await pass(harness);
+  await idleCiSnapshots();
   expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
   const [bundle] = await bundlesOf(harness);
   expect(buildMetrics({ bundles: [bundle!], ...WIDE }).prs.runs[0]!.ci).toMatchObject({ completed: 5, failedShare: 0.2 });
 });
 
 import { enrollRetroThread, RETRO_CTX } from "./support/retro-thread";
-import { tool } from "./support/engine-harness";
 
 test("metrics read the CI runs that were missing at the end of the run", async () => {
   const harness = await activate();
@@ -171,4 +173,69 @@ test("metrics read the CI runs that were missing at the end of the run", async (
   const result = JSON.parse((await tool(harness, "orch_metrics", { from: 0, to: Date.now() + 1 }, RETRO_CTX)).text);
   expect(result.prs.runs[0]).toMatchObject({ runId, ci: { completed: 5, failedShare: 0.2 } });
   expect(result.prs.ciUnknownRuns).toEqual([]);
+});
+
+async function watchingRun(harness: Harness) {
+  const { runId } = await startRun(harness, "oneshot");
+  await driveTo(harness, runId, "watcher");
+  await spawnRole(harness, runId, "watcher");
+  gh.pr(readyView());
+  await pass(harness);
+  await pass(harness);
+  return runId;
+}
+
+test("a hanging gh run list does not delay the merge comment or the Manager notification", async () => {
+  const harness = await activate();
+  const runId = await watchingRun(harness);
+  gh.ciRuns(FIVE);
+  gh.hangRuns();
+  gh.pr(readyView({ state: "MERGED", mergedAt: "2026-12-10T17:20:00Z" }));
+  const started = Date.now();
+  await pass(harness);
+  expect(Date.now() - started).toBeLessThan(5000);
+  expect(await getRun(harness, runId)).toMatchObject({ status: "done" });
+  const task = (await harness.callRpc("getTaskByKey", { taskKey: "OR-1" })) as any;
+  const comments = ((await harness.callRpc("listComments", { taskId: task.task.id })) as any).comments.map((entry: any) => entry.body);
+  expect(comments.some((body: string) => body.startsWith("**PR merged**"))).toBe(true);
+  const sent = harness.inspection.sdk.callsTo("threads.send").map((call) => JSON.stringify(call[0]));
+  expect(sent.some((entry) => entry.includes("PR merged"))).toBe(true);
+  gh.hangRuns(false);
+  await idleCiSnapshots();
+  const [bundle] = await bundlesOf(harness);
+  expect(buildMetrics({ bundles: [bundle!], ...WIDE }).prs.runs[0]!.ci).toMatchObject({ completed: 5 });
+});
+
+test("a failed snapshot after a good one keeps the good data", async () => {
+  const harness = await activate();
+  gh.ciRuns(FIVE);
+  const runId = await watchingRun(harness);
+  const first = JSON.parse((await tool(harness, "orch_finish", { runId, status: "blocked", reason: "stop" })).text);
+  expect(first.status).toBe("blocked");
+  await idleCiSnapshots();
+  gh.failRuns();
+  gh.ciRuns([]);
+  const run = (await bundlesOf(harness))[0]!.run;
+  expect(await snapshotCi({ store: createRunStore(host!.bb.storage.database()) }, run)).toBe(false);
+  const [bundle] = await bundlesOf(harness);
+  expect(buildMetrics({ bundles: [bundle!], ...WIDE }).prs.runs[0]!.ci).toMatchObject({ completed: 5, failedShare: 0.2 });
+  expect(bundle!.ci!.ok).toBe(true);
+});
+
+test("a gh that keeps failing records one event, not one per metrics call", async () => {
+  const harness = await activate();
+  gh.failRuns();
+  const runId = await mergedRun(harness);
+  enrollRetroThread();
+  for (let call = 0; call < 3; call += 1) {
+    const result = await tool(harness, "orch_metrics", { from: 0, to: Number.MAX_SAFE_INTEGER }, RETRO_CTX);
+    expect(result.isError).toBe(false);
+  }
+  const kinds = ((await getRun(harness, runId)).events as { kind: string }[]).filter((event) => event.kind === "ci_snapshot_failed");
+  expect(kinds).toHaveLength(1);
+  gh.failRuns(false);
+  gh.pr(readyView({ headRefName: "bb/other" }));
+  gh.failRuns();
+  await tool(harness, "orch_metrics", { from: 0, to: Number.MAX_SAFE_INTEGER }, RETRO_CTX);
+  expect(((await getRun(harness, runId)).events as { kind: string }[]).filter((event) => event.kind === "ci_snapshot_failed")).toHaveLength(1);
 });

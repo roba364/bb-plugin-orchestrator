@@ -1,6 +1,6 @@
 import { findRunTask, type EngineContext } from "./context";
 import { closeResidentSteps } from "./finish";
-import { snapshotCi } from "./retro/ci";
+import { launchCiSnapshot } from "./retro/ci";
 import type { RunRow } from "./store/runs";
 
 function reasonOf(error: unknown): string {
@@ -17,7 +17,6 @@ export async function blockRun(
   if (!store.blockRun(run.id)) return false;
   closeResidentSteps(context, run, `run blocked: ${reason}`);
   store.recordEvent(run.id, "run_finished", { status: "blocked", reason, cause });
-  if (run.pr_url) await snapshotCi(context, run);
   try {
     const found = await findRunTask(context, run);
     if (found.ok) {
@@ -43,5 +42,6 @@ export async function blockRun(
   } catch (error) {
     store.recordEvent(run.id, "needs_you_failed", { reason: reasonOf(error) });
   }
+  launchCiSnapshot(context, run);
   return true;
 }

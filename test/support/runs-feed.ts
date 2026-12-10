@@ -26,6 +26,7 @@ import {
   writeArtifact,
   type Harness,
 } from "./engine-harness";
+import { idleCiSnapshots } from "../../engine/retro/ci";
 import { disposeFakeGh, readyView } from "./fake-gh";
 import { stubUsage, usageRow } from "./usage";
 
@@ -121,6 +122,7 @@ export async function buildFeed() {
   const limited = await limitedRun(harness, () =>
     tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "implement", reason: "limited" }),
   );
+  await idleCiSnapshots();
   vi.useRealTimers();
   return { harness, research, shipped, limited, prUrl: PR_URL, dispose };
 }
@@ -300,6 +302,7 @@ export async function buildMetricsFeed() {
     await must(await tool(harness, "orch_finish", { runId, status: "done" }, epicManager));
     research.push(runId);
   }
+  await idleCiSnapshots();
   vi.useRealTimers();
   return { ...base, merged, mergedTask: second.key, epic, epicManager, epicRuns: research };
 }

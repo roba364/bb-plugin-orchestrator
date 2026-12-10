@@ -40,23 +40,43 @@ async function readCiRuns(prUrl: string): Promise<CiRunRow[]> {
   }));
 }
 
+const lastError = new Map<string, string>();
+const inFlight = new Set<Promise<unknown>>();
+
 export async function snapshotCi(context: Pick<EngineContext, "store">, run: RunRow): Promise<boolean> {
   const { store } = context;
   if (!run.pr_url) return false;
   try {
     const runs = await readCiRuns(run.pr_url);
     store.saveCiSnapshot(run.id, { fetchedAt: Date.now(), ok: true, error: null, runs });
+    lastError.delete(run.id);
     return true;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     try {
-      store.saveCiSnapshot(run.id, { fetchedAt: Date.now(), ok: false, error: message, runs: [] });
-      store.recordEvent(run.id, "ci_snapshot_failed", { error: message });
+      if (store.ciSnapshot(run.id)?.ok !== 1) {
+        store.saveCiSnapshot(run.id, { fetchedAt: Date.now(), ok: false, error: message, runs: [] });
+      }
+      if (lastError.get(run.id) !== message) {
+        lastError.set(run.id, message);
+        store.recordEvent(run.id, "ci_snapshot_failed", { error: message });
+      }
     } catch {
       return false;
     }
     return false;
   }
+}
+
+export function launchCiSnapshot(context: Pick<EngineContext, "store">, run: RunRow): void {
+  if (!run.pr_url) return;
+  const task = snapshotCi(context, run).catch(() => false);
+  inFlight.add(task);
+  void task.finally(() => inFlight.delete(task));
+}
+
+export async function idleCiSnapshots(): Promise<void> {
+  while (inFlight.size > 0) await Promise.all([...inFlight]);
 }
 
 export async function backfillCiSnapshots(

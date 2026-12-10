@@ -37,6 +37,23 @@ export type RunRow = {
   merged_at: number | null;
   created_at: number;
   finished_at: number | null;
+  recovery_count: number;
+  attention_json: string | null;
+};
+
+export type SpawnState = "pending" | "bound" | "lost" | "conflict";
+
+export type SpawnRow = {
+  id: string;
+  run_id: string;
+  role: string;
+  manager_thread_id: string;
+  thread_id: string | null;
+  state: SpawnState;
+  resolve_attempts: number;
+  note: string | null;
+  created_at: number;
+  resolved_at: number | null;
 };
 
 export type StepRow = {
@@ -56,6 +73,10 @@ export type StepRow = {
   usage_at: number | null;
   artifact_text: string | null;
   artifact_sha256: string | null;
+  handoff_attempts: number;
+  handoff_next_at: number | null;
+  handoff_delivered_at: number | null;
+  handoff_error: string | null;
 };
 
 export type EventRow = {
@@ -234,6 +255,156 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     );
   }
 
+  function acceptReport(input: {
+    stepId: string;
+    runId: string;
+    verdict: unknown;
+    artifactPath: string;
+    artifact: { text: string; sha256: string };
+    planSha?: string;
+    prUrl?: string;
+    status: string;
+  }): boolean {
+    return db.transaction(() => {
+      if (!finishStep(input.stepId, input.verdict, input.artifactPath, input.artifact)) return false;
+      if (input.planSha) setPlanSha(input.runId, input.planSha);
+      if (input.prUrl) setPrUrl(input.runId, input.prUrl);
+      recordEvent(input.runId, "step_reported", { stepId: input.stepId, status: input.status });
+      return true;
+    })();
+  }
+
+  function listUndeliveredHandoffs(): StepRow[] {
+    return db
+      .prepare(
+        `SELECT s.* FROM orch_steps s JOIN orch_runs r ON r.id = s.run_id
+         WHERE s.status IN ('reported', 'failed') AND s.handoff_delivered_at IS NULL AND r.status = 'active'
+         ORDER BY s.started_at, s.rowid`,
+      )
+      .all() as StepRow[];
+  }
+
+  function claimHandoffAttempt(stepId: string): number | null {
+    const changed = db
+      .prepare(
+        "UPDATE orch_steps SET handoff_attempts = handoff_attempts + 1 WHERE id = ? AND handoff_delivered_at IS NULL",
+      )
+      .run(stepId).changes;
+    if (changed !== 1) return null;
+    return (getStep(stepId) as StepRow).handoff_attempts;
+  }
+
+  function markHandoffDelivered(stepId: string): boolean {
+    return (
+      db
+        .prepare(
+          `UPDATE orch_steps SET handoff_delivered_at = ?, handoff_error = NULL, handoff_next_at = NULL
+           WHERE id = ? AND handoff_delivered_at IS NULL`,
+        )
+        .run(Date.now(), stepId).changes === 1
+    );
+  }
+
+  function markHandoffFailed(stepId: string, error: string, nextAt: number | null): void {
+    db.prepare(
+      "UPDATE orch_steps SET handoff_error = ?, handoff_next_at = ? WHERE id = ? AND handoff_delivered_at IS NULL",
+    ).run(error, nextAt, stepId);
+  }
+
+  function resetHandoff(stepId: string): void {
+    db.prepare(
+      `UPDATE orch_steps SET handoff_attempts = 0, handoff_next_at = NULL, handoff_error = NULL
+       WHERE id = ? AND handoff_delivered_at IS NULL`,
+    ).run(stepId);
+  }
+
+  function createSpawn(input: { id: string; runId: string; role: string; managerThreadId: string }): boolean {
+    try {
+      db.prepare(
+        `INSERT INTO orch_spawns (id, run_id, role, manager_thread_id, state, created_at)
+         VALUES (?, ?, ?, ?, 'pending', ?)`,
+      ).run(input.id, input.runId, input.role, input.managerThreadId, Date.now());
+      return true;
+    } catch (error) {
+      if ((error as { code?: string }).code?.startsWith("SQLITE_CONSTRAINT")) return false;
+      throw error;
+    }
+  }
+
+  function getSpawn(id: string): SpawnRow | undefined {
+    return db.prepare("SELECT * FROM orch_spawns WHERE id = ?").get(id) as SpawnRow | undefined;
+  }
+
+  function pendingSpawns(): SpawnRow[] {
+    return db
+      .prepare("SELECT * FROM orch_spawns WHERE state = 'pending' ORDER BY created_at, rowid")
+      .all() as SpawnRow[];
+  }
+
+  function pendingSpawnForRun(runId: string): SpawnRow | undefined {
+    return db.prepare("SELECT * FROM orch_spawns WHERE run_id = ? AND state = 'pending'").get(runId) as
+      | SpawnRow
+      | undefined;
+  }
+
+  function bindSpawn(spawnId: string, threadId: string): StepRow | null {
+    return db.transaction(() => {
+      const spawn = getSpawn(spawnId);
+      if (!spawn) return null;
+      const bound = db
+        .prepare(
+          "UPDATE orch_spawns SET state = 'bound', thread_id = ?, resolved_at = ? WHERE id = ? AND state = 'pending'",
+        )
+        .run(threadId, Date.now(), spawnId).changes;
+      if (bound !== 1) return null;
+      return startStep(spawn.run_id, spawn.role, threadId);
+    })();
+  }
+
+  function markSpawn(spawnId: string, state: "lost" | "conflict", note: string): boolean {
+    return (
+      db
+        .prepare("UPDATE orch_spawns SET state = ?, note = ?, resolved_at = ? WHERE id = ? AND state = 'pending'")
+        .run(state, note, Date.now(), spawnId).changes === 1
+    );
+  }
+
+  function failSpawnResolution(spawnId: string): number {
+    db.prepare("UPDATE orch_spawns SET resolve_attempts = resolve_attempts + 1 WHERE id = ?").run(spawnId);
+    return (getSpawn(spawnId) as SpawnRow).resolve_attempts;
+  }
+
+  function stepForSpawnThread(threadId: string): StepRow | undefined {
+    return db.prepare("SELECT * FROM orch_steps WHERE thread_id = ? LIMIT 1").get(threadId) as StepRow | undefined;
+  }
+
+  function setAttention(runId: string, attention: { kind: string; reason: string; action: string; at: number }): void {
+    db.prepare("UPDATE orch_runs SET attention_json = ? WHERE id = ?").run(JSON.stringify(attention), runId);
+  }
+
+  function clearAttention(runId: string): void {
+    db.prepare("UPDATE orch_runs SET attention_json = NULL WHERE id = ?").run(runId);
+  }
+
+  function bumpRecovery(runId: string): number {
+    db.prepare("UPDATE orch_runs SET recovery_count = recovery_count + 1 WHERE id = ?").run(runId);
+    return (getRun(runId) as RunRow).recovery_count;
+  }
+
+  function resetRecovery(runId: string): void {
+    db.prepare("UPDATE orch_runs SET recovery_count = 0 WHERE id = ?").run(runId);
+  }
+
+  function replaceManager(runId: string, oldThreadId: string, newThreadId: string): boolean {
+    return (
+      db
+        .prepare(
+          "UPDATE orch_runs SET manager_thread_id = ? WHERE id = ? AND manager_thread_id = ? AND status = 'active'",
+        )
+        .run(newThreadId, runId, oldThreadId).changes === 1
+    );
+  }
+
   function getStep(stepId: string): StepRow | undefined {
     return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(stepId) as StepRow | undefined;
   }
@@ -404,6 +575,25 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     startStep,
     finishStep,
     getStep,
+    acceptReport,
+    listUndeliveredHandoffs,
+    claimHandoffAttempt,
+    markHandoffDelivered,
+    markHandoffFailed,
+    resetHandoff,
+    createSpawn,
+    getSpawn,
+    pendingSpawns,
+    pendingSpawnForRun,
+    bindSpawn,
+    markSpawn,
+    failSpawnResolution,
+    stepForSpawnThread,
+    setAttention,
+    clearAttention,
+    bumpRecovery,
+    resetRecovery,
+    replaceManager,
     runningStepByThread,
     runningStep,
     failStep,

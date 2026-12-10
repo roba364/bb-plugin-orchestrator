@@ -17,6 +17,7 @@ const NOT_PRESERVED: Record<string, string> = {
 function ArtifactBlock({ step }: { step: Step }) {
   const fetchArtifact = useArtifact();
   const [shown, setShown] = React.useState<{ text: string | null; availability: string } | null>(null);
+  const [failure, setFailure] = React.useState<string | null>(null);
   if (!step.artifact) return <p className="text-xs text-muted-foreground">no artifact</p>;
   return (
     <div className="text-xs">
@@ -32,13 +33,22 @@ function ArtifactBlock({ step }: { step: Step }) {
         variant="outline"
         data-testid={`show-artifact-${step.id}`}
         onClick={() =>
-          void fetchArtifact(step.id).then((artifact) =>
-            setShown({ text: artifact?.text ?? null, availability: artifact?.availability ?? "none" }),
+          void fetchArtifact(step.id).then(
+            (artifact) => {
+              setFailure(null);
+              setShown({ text: artifact?.text ?? null, availability: artifact?.availability ?? "none" });
+            },
+            (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
           )
         }
       >
         Show artifact
       </Button>
+      {failure !== null && (
+        <span data-testid={`artifact-error-${step.id}`} className="ml-2 text-destructive">
+          {failure}
+        </span>
+      )}
       {shown !== null &&
         (shown.text !== null ? (
           <pre data-testid={`artifact-${step.id}`} className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3">

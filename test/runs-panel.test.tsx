@@ -210,3 +210,14 @@ test("a signal for another run only refreshes the list", async () => {
   await waitFor(() => expect(calls(list, "orchListRuns").length).toBeGreaterThan(listed));
   expect(calls(list, "orchGetRun")).toHaveLength(0);
 });
+
+test("a failing artifact fetch shows the error next to the button", async () => {
+  const feed = await buildFeed();
+  const rpc = { ...hostRpc(feed.harness), orchGetArtifact: () => Promise.reject(new Error("artifact store down")) };
+  const slot = renderSlot(panel(), { subPath: feed.shipped }, { rpc });
+  const [one] = (await stepsOf(feed, feed.shipped)).filter((step) => step.role === "worker");
+  await slot.findByTestId(`step-${one.id}`);
+  fireEvent.click(slot.getByTestId(`show-artifact-${one.id}`));
+  expect((await slot.findByTestId(`artifact-error-${one.id}`)).textContent).toContain("artifact store down");
+  expect(slot.queryByTestId(`artifact-${one.id}`)).toBeNull();
+});

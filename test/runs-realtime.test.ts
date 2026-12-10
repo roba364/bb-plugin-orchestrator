@@ -1,9 +1,10 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   activate,
   driveToWorker,
   getRun,
+  host,
   reportRole,
   roleCtx,
   settle,
@@ -72,4 +73,18 @@ test("usage_recorded is published when usage arrives", async () => {
   await settle(harness, scout, "idle");
   const fresh = signals(harness).slice(before);
   expect(fresh).toEqual([{ runId, eventId: expect.any(Number), kind: "usage_recorded" }]);
+});
+
+test("a throwing realtime publish does not break the engine or lose the event", async () => {
+  const harness = await activate();
+  const { runId } = await startRun(harness, "research");
+  const scout = await spawnRole(harness, runId, "scout");
+  const publish = vi.spyOn(host!.bb.realtime, "publish").mockImplementation(() => {
+    throw new Error("realtime down");
+  });
+  expect((await reportRole(harness, scout, "scout")).isError).toBe(false);
+  expect(publish).toHaveBeenCalled();
+  const run = await getRun(harness, runId);
+  expect(run.steps[0]).toMatchObject({ status: "reported" });
+  expect(run.events.map((event: any) => event.kind)).toContain("step_reported");
 });

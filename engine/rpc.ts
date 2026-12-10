@@ -93,6 +93,7 @@ export type RunSummaryDto = z.infer<typeof runSummarySchema>;
 export type UsageSumDto = z.infer<typeof usageSumSchema>;
 
 const LIST_LIMIT = 100;
+const TITLE_TTL_MS = 60_000;
 
 export const engineRpcContract = defineRpcContract({
   orchGetProfiles: { input: z.null(), output: profilesViewSchema },
@@ -120,10 +121,16 @@ export const engineRpcContract = defineRpcContract({
 
 export function registerRpc(context: EngineContext): void {
   const { bb, store } = context;
-  const titleOf = (taskKey: string): Promise<string | null> =>
-    findTask(context, taskKey)
+  const titles = new Map<string, { title: string; at: number }>();
+  const titleOf = async (taskKey: string): Promise<string | null> => {
+    const cached = titles.get(taskKey);
+    if (cached && Date.now() - cached.at < TITLE_TTL_MS) return cached.title;
+    const title = await findTask(context, taskKey)
       .then((task) => task?.title ?? null)
       .catch(() => null);
+    if (title !== null) titles.set(taskKey, { title, at: Date.now() });
+    return title;
+  };
   bb.rpc.register(engineRpcContract, {
     orchGetProfiles: () => profilesView(profilesOf(context)),
     async orchGetRun({ runId }) {
@@ -139,12 +146,11 @@ export function registerRpc(context: EngineContext): void {
       });
     },
     async orchListRuns({ limit }) {
-      const titles = new Map<string, Promise<string | null>>();
-      const runs = await Promise.all(
-        store.listRuns(limit ?? LIST_LIMIT).map(async (run) => {
-          if (!titles.has(run.task_key)) titles.set(run.task_key, titleOf(run.task_key));
-          return buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), await titles.get(run.task_key)!);
-        }),
+      const rows = store.listRuns(limit ?? LIST_LIMIT);
+      const resolved = new Map<string, string | null>();
+      for (const key of new Set(rows.map((run) => run.task_key))) resolved.set(key, await titleOf(key));
+      const runs = rows.map((run) =>
+        buildRunSummary(run, store.listSteps(run.id), store.listReworks(run.id), resolved.get(run.task_key) ?? null),
       );
       return { runs };
     },

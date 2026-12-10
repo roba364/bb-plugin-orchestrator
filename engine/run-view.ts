@@ -4,7 +4,7 @@ import { attentionOf } from "./attention";
 import { MAX_MANAGER_RECOVERIES } from "./manager-recovery";
 import { HANDOFF_OWNER_ACTION, MAX_HANDOFF_ATTEMPTS } from "./handoff";
 import type { LoadResult } from "./profiles/load";
-import type { EventRow, RunRow, StepRow } from "./store/runs";
+import type { EventRow, GateRow, RunRow, StepRow } from "./store/runs";
 import { sumUsage } from "./usage";
 
 type Json = z.infer<ReturnType<typeof z.json>>;
@@ -115,10 +115,11 @@ export type RunViewInput = {
   events: EventRow[];
   reworks: { loop: string; count: number }[];
   profiles: LoadResult;
+  gate?: GateRow | null;
   title: string | null;
 };
 
-export function buildRunView({ run, steps, events, reworks, profiles, title }: RunViewInput) {
+export function buildRunView({ run, steps, events, reworks, profiles, gate = null, title }: RunViewInput) {
   const reasons = reworkOfSteps(steps, events);
   const max = profiles.ok ? (profiles.chains.get(run.chain)?.maxRework ?? null) : null;
   return {
@@ -126,6 +127,20 @@ export function buildRunView({ run, steps, events, reworks, profiles, title }: R
     taskKey: run.task_key,
     taskTitle: title,
     chain: run.chain,
+    fixPushes: {
+      used: run.fix_pushes,
+      max: profiles.ok ? (profiles.chains.get(run.chain)?.fixPushBudget ?? null) : null,
+    },
+    gate: gate
+      ? {
+          state: gate.state,
+          head: gate.head,
+          exitCode: gate.exit_code,
+          command: gate.command,
+          tail: gate.tail ?? "",
+          endedAt: gate.ended_at,
+        }
+      : null,
     state: run.state,
     status: run.status,
     managerThreadId: run.manager_thread_id,

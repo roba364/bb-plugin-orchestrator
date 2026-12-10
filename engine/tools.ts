@@ -507,6 +507,7 @@ export function registerTools(context: EngineContext): void {
           );
         }
       }
+      let pushedHead: string | undefined;
       if (role.id === "shipper" && (checked.status === "ok" || checked.status === "gate_failed")) {
         const result = !environment.path
           ? ({ ok: false, message: "the worktree has no path" } as const)
@@ -517,6 +518,7 @@ export function registerTools(context: EngineContext): void {
           store.recordEvent(run.id, "report_invalid", { stepId: step.id, problems: result.message });
           return fail(`${checked.status} report refused: ${result.message}`);
         }
+        if (checked.status === "ok") pushedHead = result.head;
       }
       if (role.id === "planner" && checked.status === "ok") {
         const read = readScope(artifactText);
@@ -538,6 +540,7 @@ export function registerTools(context: EngineContext): void {
             artifact: { text: artifactText, sha256: sha256(artifactText) },
             planSha: role.id === "planner" && checked.status === "ok" ? sha256(artifactText) : undefined,
             prUrl: role.id === "shipper" && shipped.status === "ok" ? shipped.pr_url! : undefined,
+            pushedHead,
             status: checked.status,
           })
         ) {
@@ -628,6 +631,20 @@ export function registerTools(context: EngineContext): void {
       const checked = guarded(run, chain, to, "orch_transition");
       if ("error" in checked) return checked.error;
       if (chain.terminals.includes(to)) return fail(`"${to}" ends the run; use orch_finish`);
+      if (
+        run.state === "watcher" &&
+        to === "worker" &&
+        chain.fixPushBudget !== null &&
+        run.fix_pushes >= chain.fixPushBudget
+      ) {
+        const budget = chain.fixPushBudget;
+        store.recordEvent(run.id, "fix_budget_exhausted", { pushes: run.fix_pushes, budget });
+        const text = `fix-push budget ${budget} spent: ${run.fix_pushes} fix pushes went into ${run.pr_url ?? "the pull request"}; the next fix round did not start. Merge or fix the pull request yourself, or raise fix_push_budget in the profile and start the run again`;
+        if (await blockRun(context, run, text, "fix_budget")) {
+          await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${text}`);
+        }
+        return fail(`run blocked: ${text}; the user was notified`);
+      }
       let count = 0;
       if (checked.rework) {
         if (!why?.trim()) return fail("a rework needs a reason: tell the role what to fix");

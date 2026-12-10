@@ -27,6 +27,17 @@ const runViewSchema = z.object({
   taskKey: z.string(),
   taskTitle: z.string().nullable(),
   chain: z.string(),
+  fixPushes: z.object({ used: z.number(), max: z.number().nullable() }),
+  gate: z
+    .object({
+      state: z.enum(["running", "green", "red", "lost"]),
+      head: z.string(),
+      exitCode: z.number().nullable(),
+      command: z.string(),
+      tail: z.string(),
+      endedAt: z.number().nullable(),
+    })
+    .nullable(),
   state: z.string(),
   status: z.string(),
   managerThreadId: z.string(),
@@ -163,6 +174,7 @@ export function registerRpc(context: EngineContext): void {
         events: store.listEvents(run.id),
         reworks: store.listReworks(run.id),
         profiles: profilesOfRun(run),
+        gate: store.latestGate(run.id),
         title: await titleOf(run),
       });
     },

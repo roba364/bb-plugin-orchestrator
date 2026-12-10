@@ -19,6 +19,7 @@ export type FakePr = {
   mergedAt: string | null;
   headRefOid: string;
   statusCheckRollup: Record<string, unknown>[];
+  headRefName?: string;
   isDraft?: boolean;
   title?: string;
   body?: string;
@@ -35,7 +36,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(path.join(dir, "calls.log"), JSON.stringify(args) + "\\n");
 const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
 const has = (name) => fs.existsSync(path.join(dir, name));
-const known = (args[0] === "pr" && args[1] === "view") || (args[0] === "api" && args[1] === "graphql");
+const known = (args[0] === "pr" && args[1] === "view") || (args[0] === "api" && args[1] === "graphql") || (args[0] === "run" && args[1] === "list");
 if (!known) {
   process.stderr.write("fake gh: unknown arguments " + args.join(" ") + "\\n");
   process.exit(2);
@@ -44,7 +45,13 @@ if (has("fail.json") || (args[0] === "api" && has("fail-graphql.json"))) {
   process.stderr.write("fake gh: forced failure\\n");
   process.exit(1);
 }
-if (args[0] === "pr") {
+if (args[0] === "run" && has("fail-runs.json")) {
+  process.stderr.write("fake gh: run list failure\\n");
+  process.exit(1);
+}
+if (args[0] === "run") {
+  process.stdout.write(JSON.stringify(has("ci-runs.json") ? read("ci-runs.json") : []));
+} else if (args[0] === "pr") {
   process.stdout.write(JSON.stringify(read("pr.json")));
 } else {
   const nodes = read("threads.json").map((thread) => ({
@@ -63,7 +70,19 @@ if (args[0] === "pr") {
 }
 `;
 
+export type FakeCiRun = {
+  databaseId: number;
+  conclusion: string;
+  status: string;
+  headSha?: string;
+  workflowName?: string;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 export type FakeGh = {
+  ciRuns(list: FakeCiRun[]): void;
+  failRuns(on?: boolean): void;
   pr(partial?: Partial<FakePr>): void;
   prRaw(value: Record<string, unknown>): void;
   threads(list: FakeThread[]): void;
@@ -85,11 +104,30 @@ export function installFakeGh(): FakeGh {
   process.env.PATH = `${dir}:${previous}`;
   const gh: FakeGh = {
     pr(partial = {}) {
-      const base: FakePr = { state: "OPEN", mergedAt: null, headRefOid: HEAD, statusCheckRollup: [] };
+      const base: FakePr = { state: "OPEN", mergedAt: null, headRefOid: HEAD, statusCheckRollup: [], headRefName: "bb/orch/OR-1" };
       writeFileSync(join(dir, "pr.json"), JSON.stringify({ ...base, ...partial }));
     },
     prRaw(value) {
       writeFileSync(join(dir, "pr.json"), JSON.stringify(value));
+    },
+    ciRuns(list) {
+      writeFileSync(
+        join(dir, "ci-runs.json"),
+        JSON.stringify(
+          list.map((entry) => ({
+            headSha: HEAD,
+            workflowName: "ci",
+            createdAt: "2026-12-10T12:00:00Z",
+            updatedAt: "2026-12-10T12:05:00Z",
+            ...entry,
+          })),
+        ),
+      );
+    },
+    failRuns(on = true) {
+      const target = join(dir, "fail-runs.json");
+      if (on) writeFileSync(target, "{}");
+      else if (existsSync(target)) rmSync(target);
     },
     threads(list) {
       writeFileSync(join(dir, "threads.json"), JSON.stringify(list));

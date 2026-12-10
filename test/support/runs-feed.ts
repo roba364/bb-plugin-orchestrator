@@ -3,13 +3,21 @@ import { afterAll, beforeAll, vi } from "vitest";
 
 import {
   activate,
+  createTaskText,
   driveToWorker,
   envDir,
+  gh,
+  git,
   host,
+  LAUNCHER,
+  LAUNCHER_PROJECT,
   managerDir,
+  pass,
+  planWith,
   PR_URL,
   reportRole,
   roleCtx,
+  seedEpic,
   settle,
   spawnRole,
   startRun,
@@ -18,7 +26,7 @@ import {
   writeArtifact,
   type Harness,
 } from "./engine-harness";
-import { disposeFakeGh } from "./fake-gh";
+import { disposeFakeGh, readyView } from "./fake-gh";
 import { stubUsage, usageRow } from "./usage";
 
 export const REPORT_A = "# Work\n\nFirst attempt: the export loop is guarded.\n";
@@ -165,3 +173,147 @@ export function lastSignal(harness: Harness) {
   const all = harness.inspection.realtimeSignals.filter((signal) => signal.channel === "orch-runs");
   return all[all.length - 1]!.payload;
 }
+
+const at = (clock: string) => new Date(`2026-12-10T${clock}Z`);
+const clockAt = (clock: string) => vi.setSystemTime(at(clock));
+
+export const METRICS_TIMES = {
+  start: at("10:00:00").getTime(),
+  shippedCreated: at("11:00:00").getTime(),
+  limitedCreated: at("12:00:00").getTime(),
+  m1Requested: at("12:59:00").getTime(),
+  m1Created: at("13:00:00").getTime(),
+  m1Ready: at("14:20:00").getTime(),
+  m1Merged: at("17:20:00").getTime(),
+  epicRequested: at("18:00:00").getTime(),
+  epicFirstCreated: at("18:05:00").getTime(),
+  epicFirstFinished: at("18:16:00").getTime(),
+  epicSecondCreated: at("18:30:00").getTime(),
+  epicSecondFinished: at("18:41:00").getTime(),
+};
+
+async function startManager(harness: Harness, taskKey: string): Promise<{ threadId: string; projectId: string }> {
+  const started = await harness.runCli(["start", taskKey], LAUNCHER);
+  if (started.exitCode !== 0) throw new Error(started.stderr ?? "start failed");
+  const threadId = JSON.parse((started.stdout ?? "").trim().split("\n").at(-1)!).threadId as string;
+  return { threadId, projectId: LAUNCHER_PROJECT };
+}
+
+export async function buildMetricsFeed() {
+  const base = await buildFeed();
+  const { harness } = base;
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const db = host!.bb.storage.database();
+
+  git("clean", "-fdq");
+  clockAt("12:59:00");
+  const second = await createTaskText(harness, { title: "Cap the export", description: "Cap export size" });
+  const manager = await startManager(harness, second.key);
+  clockAt("13:00:00");
+  const started = await tool(harness, "orch_start_run", { taskKey: second.key, chain: "implement", reason: "full" }, manager);
+  await must(started);
+  const merged = JSON.parse(started.text).runId as string;
+
+  const spawnAs = async (role: string) => {
+    const spawned = await tool(harness, "orch_spawn_role", { runId: merged, role }, manager);
+    await must(spawned);
+    return JSON.parse(spawned.text).threadId as string;
+  };
+  const turn = async (role: string, spawnAt: string, reportAt: string, verdict?: Record<string, unknown>, text?: string) => {
+    clockAt(spawnAt);
+    const threadId = await spawnAs(role);
+    clockAt(reportAt);
+    if (text) writeArtifact(role, text, second.key);
+    await must(await reportRole(harness, threadId, role, verdict, second.key));
+    return threadId;
+  };
+  const move = async (to: string, reason?: string) => {
+    const moved = await tool(harness, "orch_transition", { runId: merged, to, ...(reason ? { reason } : {}) }, manager);
+    await must(moved);
+  };
+
+  await turn("scout", "13:00:00", "13:02:00");
+  await move("planner");
+  await turn("planner", "13:02:00", "13:10:00", undefined, planWith(["src/**"]));
+  await move("worker");
+  const worker1 = await turn("worker", "13:11:00", "13:31:00");
+  clockAt("13:31:00");
+  const refused = await tool(harness, "orch_transition", { runId: merged, to: "shipper" }, manager);
+  if (!refused.isError) throw new Error("the worker to shipper transition must be rejected");
+  await move("reviewer");
+  clockAt("13:32:00");
+  const reviewer1 = await spawnAs("reviewer");
+  clockAt("13:35:00");
+  const invalid = await tool(harness, "orch_report", { verdict: { status: "rework", summary: "needs work" } }, roleCtx(reviewer1));
+  if (!invalid.isError) throw new Error("a rework report without findings must be refused");
+  clockAt("13:40:00");
+  await must(
+    await reportRole(harness, reviewer1, "reviewer", { status: "rework", summary: "needs work", findings: ["cap the size"] }, second.key),
+  );
+  await move("worker", "cap the size");
+  await turn("worker", "13:41:00", "14:01:00");
+  await move("reviewer");
+  await turn("reviewer", "14:02:00", "14:06:00");
+  await move("shipper");
+  await turn("shipper", "14:07:00", "14:12:00");
+  await move("watcher");
+  clockAt("14:13:00");
+  await spawnAs("watcher");
+  clockAt("14:19:00");
+  gh.pr(readyView());
+  await pass(harness);
+  clockAt("14:20:00");
+  await pass(harness);
+  clockAt("17:20:00");
+  gh.pr(readyView({ state: "MERGED", mergedAt: "2026-12-10T17:20:00Z" }));
+  await pass(harness);
+
+  db.prepare("UPDATE orch_runs SET profile_version = 'profile-v2' WHERE id = ?").run(merged);
+  const zeroed = db
+    .prepare("SELECT id FROM orch_steps WHERE run_id = ? AND role = 'reviewer'")
+    .all(merged) as { id: string }[];
+  for (const step of zeroed) {
+    db.prepare("UPDATE orch_steps SET input_tokens = 0, output_tokens = 0, cached_input_tokens = 0, usage_at = ? WHERE id = ?").run(
+      METRICS_TIMES.m1Ready,
+      step.id,
+    );
+  }
+
+  clockAt("18:00:00");
+  const epic = await seedEpic(harness, { children: 2 });
+  const epicManager = await startManager(harness, epic.epic);
+  const research: string[] = [];
+  for (const [child, startAt, finishAt] of [
+    [epic.children[0]!, "18:05:00", "18:16:00"],
+    [epic.children[1]!, "18:30:00", "18:41:00"],
+  ] as const) {
+    git("clean", "-fdq");
+    clockAt(startAt);
+    const child_run = await tool(harness, "orch_start_run", { taskKey: child, chain: "research", reason: "epic" }, epicManager);
+    await must(child_run);
+    const runId = JSON.parse(child_run.text).runId as string;
+    const scout = await tool(harness, "orch_spawn_role", { runId, role: "scout" }, epicManager);
+    await must(scout);
+    const scoutThread = JSON.parse(scout.text).threadId as string;
+    clockAt(finishAt);
+    await must(await reportRole(harness, scoutThread, "scout", undefined, child));
+    await must(await tool(harness, "orch_finish", { runId, status: "done" }, epicManager));
+    research.push(runId);
+  }
+  vi.useRealTimers();
+  return { ...base, merged, mergedTask: second.key, epic, epicManager, epicRuns: research };
+}
+
+export function useSharedMetricsFeed() {
+  let built: Awaited<ReturnType<typeof buildMetricsFeed>> | undefined;
+  beforeAll(async () => {
+    built = await buildMetricsFeed();
+  }, FEED_BUILD_TIMEOUT_MS);
+  afterAll(async () => {
+    await built?.dispose();
+    built = undefined;
+  });
+  return () => built!;
+}
+
+export type MetricsFeed = Awaited<ReturnType<typeof buildMetricsFeed>>;

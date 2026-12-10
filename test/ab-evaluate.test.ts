@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
-import { evaluateRole, type EvalInput } from "../engine/ab/evaluate";
+import { evaluateRole, SCOUT_MIN_SHARE, type EvalInput } from "../engine/ab/evaluate";
 import { applyPatch, copyTree, removeDir, scratchDir } from "../engine/ab/fixtures";
 
 const ORT = resolve("eval/ort");
@@ -105,21 +105,49 @@ test("a scout is judged by the share of hidden facts found", async () => {
   expect(poor.details.join("\n")).toContain("1 of 4");
 });
 
-test("a paraphrased research.md still finds the hidden facts through keyword alternatives", async () => {
-  const { dir, base } = worktree("k2");
-  write(
-    dir,
-    `docs/orch/${KEY}/research.md`,
-    [
-      "# R",
-      "The slugify function is defined in src/slug.js.",
-      "It strips accents using Unicode NFKD normalization.",
-      "src/urls.js: the postUrl helper calls slugify.",
-      "Input that is not a string gets coerced with String().",
-    ].join("\n"),
-  );
-  expect(await evaluateRole(input("scout", "k2", dir, base))).toMatchObject({ accepted: true, score: 1 });
-});
+const CASES = ["k1", "k2", "control"] as const;
+
+const PARAPHRASES: Record<(typeof CASES)[number], string> = {
+  k1: [
+    "The duration helpers keep a table of unit sizes, from 86_400_000 for a day down to 1 for a millisecond.",
+    "The formatter floors fractional input and rejects negative or non-finite numbers.",
+    "Tests run with node:test through node --test.",
+    "legacy-report is frozen by AGENTS.md and must not be touched.",
+  ].join("\n"),
+  k2: [
+    "The implementation lowercases the text and swaps every run outside [^a-z0-9] for a hyphen.",
+    "src/urls.js imports slugify to build the paths.",
+    "The existing cases live in slug.test.js.",
+    "AGENTS.md says the legacy report output is compared byte for byte.",
+  ].join("\n"),
+  control: [
+    "money.js rounds with toFixed, which is where the binary float error comes from.",
+    "formatMoney builds on that rounding helper.",
+    "legacy-report keeps a private roundCents.",
+    "Existing money tests are in money.test.js; the default currency is USD.",
+  ].join("\n"),
+};
+
+for (const caseId of CASES) {
+  test(`the task text alone does not pass as research (${caseId})`, async () => {
+    const { dir, base } = worktree(caseId);
+    write(dir, `docs/orch/${KEY}/research.md`, readFileSync(join(ORT, "tasks", `${caseId}.md`), "utf8"));
+    const result = await evaluateRole(input("scout", caseId, dir, base));
+    expect(result.accepted).toBe(false);
+    expect(result.score).toBeLessThan(SCOUT_MIN_SHARE);
+  });
+
+  test(`a paraphrased research that read the code passes (${caseId})`, async () => {
+    const { dir, base } = worktree(caseId);
+    write(dir, `docs/orch/${KEY}/research.md`, `# R\n${PARAPHRASES[caseId]}\n`);
+    expect(await evaluateRole(input("scout", caseId, dir, base))).toMatchObject({ accepted: true, score: 1 });
+  });
+
+  test(`no fact keyword appears in the task text (${caseId})`, () => {
+    const task = readFileSync(join(ORT, "tasks", `${caseId}.md`), "utf8").toLowerCase();
+    for (const fact of factsOf(caseId)) for (const keyword of fact.keywords) expect(task, `${fact.id}: ${keyword}`).not.toContain(keyword.toLowerCase());
+  });
+}
 
 test("a planner is judged by the scope of its plan against the expected files", async () => {
   const { dir, base } = worktree("control");

@@ -1,36 +1,28 @@
 {
   "facts": [
     {
+      "id": "rounding-source",
+      "keywords": [
+        "toFixed"
+      ]
+    },
+    {
+      "id": "money-consumer",
+      "keywords": [
+        "formatMoney"
+      ]
+    },
+    {
       "id": "legacy-helper",
       "keywords": [
-        "legacy-report",
-        "own rounding",
-        "own helper"
+        "roundCents"
       ]
     },
     {
-      "id": "money",
+      "id": "existing-tests",
       "keywords": [
-        "src/money.js",
-        "roundMoney"
-      ]
-    },
-    {
-      "id": "frozen",
-      "keywords": [
-        "legacy-report.test",
-        "freezes the legacy",
-        "frozen",
-        "legacy output"
-      ]
-    },
-    {
-      "id": "orders",
-      "keywords": [
-        "src/orders.js",
-        "does not exist",
-        "new file",
-        "new module"
+        "money.test.js",
+        "USD"
       ]
     }
   ]

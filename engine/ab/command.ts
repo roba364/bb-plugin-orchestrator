@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { EngineContext } from "../context";
 import { planApply, writePlans } from "./apply";
-import { loadStandConfig } from "./config";
+import { BASE_BRANCH, loadStandConfig } from "./config";
 import { freezeStand } from "./freeze";
 import { copyTree, treeHashOf } from "./fixtures";
 import { startGrade } from "./grade";
@@ -150,7 +150,7 @@ function prepareCommand(context: EngineContext, argv: string[]): PluginCliResult
   try {
     mkdirSync(dir, { recursive: true });
     if (!existsSync(join(dir, ".git"))) execFileSync("git", ["-C", dir, "init", "-q", "-b", "main"]);
-    execFileSync("git", ["-C", dir, "checkout", "-q", "-B", "ab/base"]);
+    execFileSync("git", ["-C", dir, "checkout", "-q", "-B", BASE_BRANCH]);
     copyTree(base, dir);
     execFileSync("git", ["-C", dir, "add", "-A"]);
     execFileSync("git", ["-C", dir, "-c", "user.name=orch-ab", "-c", "user.email=orch-ab@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "ab: ORT base"]);

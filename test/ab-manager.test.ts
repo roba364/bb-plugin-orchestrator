@@ -119,3 +119,10 @@ test("collect refuses when the Manager event log cannot be read to the end", asy
   expect(result.exitCode).toBe(1);
   expect(String(result.stderr)).toContain("event log");
 });
+
+test("the Manager checkout is created from the ab/base branch of the sandbox", async () => {
+  const { harness } = await startManager("gpt-6.2-sol-medium");
+  const calls = harness.inspection.sdk.callsTo("environments.experimental_create").map((call) => call[0] as { provider?: unknown });
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.provider).toEqual({ id: "git-worktree", inputs: { branch: { kind: "named", name: "ab/base" }, folders: [] } });
+});

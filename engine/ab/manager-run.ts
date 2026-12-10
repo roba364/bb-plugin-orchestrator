@@ -10,7 +10,7 @@ import { buildMetrics } from "../retro/metrics";
 import { headOf } from "../scope";
 import { collectRunCost, type PricedThread } from "./collect";
 import { readAllEvents } from "./events";
-import { loadStandConfig, resultPath } from "./config";
+import { baseProvider, loadStandConfig, resultPath } from "./config";
 import { evaluateRole } from "./evaluate";
 import { MANAGER_CHAIN_ID } from "./stand";
 import { ensureCaseTask, prepareMeasurement, type RunPayload } from "./start";
@@ -54,6 +54,7 @@ export async function startAbManager(
     created = await bb.sdk.environments.experimental_create({
       projectId: input.bbProjectId,
       name: `orch-manager/${task.key}-ab-${candidate.id}-r${input.repeat}`,
+      provider: baseProvider(),
       hold: "user",
       wait: true,
     });

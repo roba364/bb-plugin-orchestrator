@@ -1,3 +1,4 @@
+import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { expect, test } from "vitest";
 
 import {
@@ -11,6 +12,7 @@ import {
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
+import { reloadHost } from "./support/handoff";
 
 useEngineHarness();
 
@@ -112,4 +114,120 @@ test("the event arriving after spawn returns is handled as before", async () => 
   expect(run.steps).toMatchObject([{ threadId: scout, status: "failed" }]);
   expect(failures(run)).toHaveLength(1);
   expect(sentToManager(h)).toHaveLength(1);
+});
+
+type Listed = { id: string; parentThreadId: string; metadata: unknown; status: string };
+
+function registry() {
+  const threads: Listed[] = [];
+  const attach = (harness: Harness) => {
+    harness.sdk.stub("threads.list", ({ parentThreadId }: { parentThreadId?: string }) =>
+      threads
+        .filter((entry) => entry.parentThreadId === parentThreadId)
+        .map((entry) => makeThreadResponse({ id: entry.id, parentThreadId: entry.parentThreadId, status: entry.status as never })),
+    );
+    harness.sdk.stub("threads.experimental_listPluginMetadata", ({ threadIds }: { threadIds: string[] }) => ({
+      threads: threads.filter((entry) => threadIds.includes(entry.id)).map((entry) => ({ threadId: entry.id, metadata: entry.metadata })),
+    }));
+    harness.sdk.stub("threads.getPluginMetadata", ({ threadId }: { threadId: string }) =>
+      threads.find((entry) => entry.id === threadId)?.metadata ?? {},
+    );
+  };
+  const create = (id: string, input: { parentThreadId: string; pluginMetadata: unknown }, status = "active") => {
+    threads.push({ id, parentThreadId: input.parentThreadId, metadata: input.pluginMetadata, status });
+  };
+  return { threads, attach, create };
+}
+
+function losingSpawn(harness: Harness, created: ReturnType<typeof registry>, ids: string[]) {
+  const queue = [...ids];
+  harness.sdk.stub("threads.spawn", (input: { parentThreadId: string; pluginMetadata: unknown }) => {
+    for (const id of queue.splice(0)) created.create(id, input);
+    throw new Error("connection reset");
+  });
+}
+
+test("a thread created before the plugin stored its id is adopted after a reload", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  losingSpawn(h, threads, ["thr-orphan"]);
+  const lost = await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  expect(lost.isError).toBe(true);
+  expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
+  expect((await getRun(h, runId)).steps).toHaveLength(0);
+  const next = await reloadHost(h);
+  threads.attach(next);
+  await next.runService("orch-reconcile").done;
+  const run = await getRun(next, runId);
+  expect(run.steps).toMatchObject([{ threadId: "thr-orphan", role: "scout", status: "running" }]);
+  expect(next.inspection.sdk.callsTo("threads.spawn")).toHaveLength(0);
+});
+
+test("a thread created before the plugin stored its id and failed since is settled once after a reload", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  losingSpawn(h, threads, ["thr-orphan"]);
+  await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  const next = await reloadHost(h);
+  threads.attach(next);
+  next.sdk.stub("threads.get", ({ threadId }: { threadId: string }) =>
+    makeThreadResponse({ id: threadId, status: "error" }),
+  );
+  await next.runService("orch-reconcile").done;
+  await next.runSchedule("orch-sweep");
+  const run = await getRun(next, runId);
+  expect(run.steps).toMatchObject([{ threadId: "thr-orphan", status: "failed" }]);
+  expect(failures(run)).toHaveLength(1);
+  expect(sentToManager(next)).toHaveLength(1);
+});
+
+test("a repeated command after the lost answer does not start a second executor", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  losingSpawn(h, threads, ["thr-orphan"]);
+  expect((await tool(h, "orch_spawn_role", { runId, role: "scout" })).isError).toBe(true);
+  const again = await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  expect(again.isError).toBe(false);
+  expect(JSON.parse(again.text)).toMatchObject({ threadId: "thr-orphan", role: "scout", attempt: 1 });
+  expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(2);
+  expect((await getRun(h, runId)).steps).toHaveLength(1);
+});
+
+test("a spawn that created no thread leaves the run free for a retry", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  losingSpawn(h, threads, []);
+  expect((await tool(h, "orch_spawn_role", { runId, role: "scout" })).isError).toBe(true);
+  h.sdk.stub("threads.spawn", () => ({ id: "thr-fresh" }));
+  const retry = await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  expect(retry.isError).toBe(false);
+  expect(JSON.parse(retry.text).threadId).toBe("thr-fresh");
+  expect(h.inspection.sdk.callsTo("threads.spawn")).toHaveLength(3);
+  expect((await getRun(h, runId)).steps).toHaveLength(1);
+});
+
+test("two threads for one start stop the run for review", async () => {
+  const h = await activate();
+  const threads = registry();
+  threads.attach(h);
+  const { runId } = await startRun(h, "research");
+  const before = ((await h.callRpc("attention")) as { needsYou: number }).needsYou;
+  losingSpawn(h, threads, ["thr-a", "thr-b"]);
+  await tool(h, "orch_spawn_role", { runId, role: "scout" });
+  await h.runSchedule("orch-sweep");
+  const run = await getRun(h, runId);
+  expect(run.status).toBe("blocked");
+  expect(run.steps).toHaveLength(0);
+  const finished = run.events.find((event: { kind: string }) => event.kind === "run_finished");
+  expect(finished.payload.reason).toContain("thr-a");
+  expect(finished.payload.reason).toContain("thr-b");
+  expect(((await h.callRpc("attention")) as { needsYou: number }).needsYou).toBe(before + 1);
 });

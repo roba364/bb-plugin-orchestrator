@@ -1,24 +1,21 @@
 import { expect, test, vi } from "vitest";
 
-import plugin from "../server";
 import { HANDOFF_BACKOFF_MS, MAX_HANDOFF_ATTEMPTS } from "../engine/handoff";
 import {
   activate,
-  adopt,
   allComments,
   getRun,
   reportRole,
   settle,
   spawnRole,
   startRun,
-  stubSdk,
   tick,
   tool,
   transition,
   useEngineHarness,
   type Harness,
 } from "./support/engine-harness";
-import { advance, brokenLink, clock, MINUTE, needsYouCount, stallDelivery, workingLink } from "./support/handoff";
+import { advance, brokenLink, clock, MINUTE, needsYouCount, reloadHost, stallDelivery, workingLink } from "./support/handoff";
 
 useEngineHarness();
 
@@ -73,13 +70,6 @@ test("a failed step whose delivery failed reaches the Manager too", async () => 
   expect((await getRun(h, runId)).delivery.state).toBe("ok");
   expect(await allComments(h)).toHaveLength(1);
 });
-
-async function reloadHost(harness: Harness) {
-  const next = await harness.lifecycle.reload(plugin);
-  adopt(next);
-  stubSdk(next.harness, 50);
-  return next.harness;
-}
 
 test("a report accepted before a reload is delivered by the sweep after it", async () => {
   clock();

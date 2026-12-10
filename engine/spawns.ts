@@ -1,17 +1,100 @@
 import { randomUUID } from "node:crypto";
 
+import { blockRun } from "./block";
 import type { EngineContext } from "./context";
+import { notifyManager } from "./notify";
 import type { RunRow, SpawnRow, StepRow } from "./store/runs";
+
+const MAX_RESOLVE_FAILURES = 5;
+const LIST_LIMIT = 100;
+const METADATA_CHUNK = 50;
 
 export function beginSpawn(context: EngineContext, run: RunRow, role: string): SpawnRow {
   const { store } = context;
   const id = randomUUID();
-  if (!store.createSpawn({ id, runId: run.id, role, managerThreadId: run.manager_thread_id })) {
-    const stale = store.pendingSpawnForRun(run.id);
-    if (stale) store.markSpawn(stale.id, "lost", "superseded by a new start");
-    store.createSpawn({ id, runId: run.id, role, managerThreadId: run.manager_thread_id });
-  }
+  store.createSpawn({ id, runId: run.id, role, managerThreadId: run.manager_thread_id });
   return store.getSpawn(id)!;
+}
+
+export type SpawnOutcome =
+  | { kind: "bound"; step: StepRow }
+  | { kind: "lost" }
+  | { kind: "conflict"; reason: string }
+  | { kind: "unreadable"; reason: string };
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function findCreated(context: EngineContext, spawn: SpawnRow): Promise<string[]> {
+  const { bb, store } = context;
+  const children = await bb.sdk.threads.list({
+    parentThreadId: spawn.manager_thread_id,
+    limit: LIST_LIMIT,
+    includeHidden: true,
+  });
+  const candidates = children.map((thread) => thread.id).filter((id) => !store.stepForSpawnThread(id));
+  const found: string[] = [];
+  for (let from = 0; from < candidates.length; from += METADATA_CHUNK) {
+    const listed = await bb.sdk.threads.experimental_listPluginMetadata({
+      threadIds: candidates.slice(from, from + METADATA_CHUNK),
+    });
+    for (const entry of listed.threads) {
+      if ((entry.metadata as Record<string, unknown> | undefined)?.spawnId === spawn.id) found.push(entry.threadId);
+    }
+  }
+  return found;
+}
+
+export async function resolveSpawn(context: EngineContext, spawn: SpawnRow): Promise<SpawnOutcome> {
+  const { store } = context;
+  const run = store.getRun(spawn.run_id);
+  if (!run || run.status !== "active") {
+    store.markSpawn(spawn.id, "lost", "the run is no longer active");
+    return { kind: "lost" };
+  }
+  let found: string[];
+  try {
+    found = await findCreated(context, spawn);
+  } catch (error) {
+    const reason = reasonOf(error);
+    const failures = store.failSpawnResolution(spawn.id);
+    if (failures < MAX_RESOLVE_FAILURES) return { kind: "unreadable", reason };
+    return conflict(context, run, spawn, `cannot verify whether the start of ${spawn.role} created a thread: ${reason}`);
+  }
+  if (found.length === 0) {
+    store.markSpawn(spawn.id, "lost", "no thread was created");
+    store.recordEvent(run.id, "spawn_lost", { spawnId: spawn.id, role: spawn.role });
+    return { kind: "lost" };
+  }
+  if (found.length > 1) {
+    return conflict(context, run, spawn, `two threads were created for one start of ${spawn.role}: ${found.join(", ")}`);
+  }
+  const step = adoptSpawn(context, spawn, found[0]!);
+  if (!step) return { kind: "lost" };
+  store.recordEvent(run.id, "spawn_adopted", { spawnId: spawn.id, threadId: found[0] });
+  return { kind: "bound", step };
+}
+
+async function conflict(
+  context: EngineContext,
+  run: RunRow,
+  spawn: SpawnRow,
+  reason: string,
+): Promise<SpawnOutcome> {
+  const { store } = context;
+  store.markSpawn(spawn.id, "conflict", reason);
+  if (await blockRun(context, run, reason, "spawn_conflict")) {
+    await notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${reason}`);
+  }
+  return { kind: "conflict", reason };
+}
+
+export async function resolveSpawns(context: EngineContext): Promise<void> {
+  for (const spawn of context.store.pendingSpawns()) {
+    if (context.isReserved(`run:${spawn.run_id}`)) continue;
+    await resolveSpawn(context, spawn);
+  }
 }
 
 export function adoptSpawn(context: EngineContext, spawn: SpawnRow, threadId: string): StepRow | null {

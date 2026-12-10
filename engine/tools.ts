@@ -18,7 +18,7 @@ import {
 } from "./context";
 import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
-import { adoptSpawn, beginSpawn } from "./spawns";
+import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
@@ -299,6 +299,24 @@ export function registerTools(context: EngineContext): void {
       const release = context.reserve(`run:${run.id}`);
       if (!release) return fail("another operation on this run is in progress");
       try {
+        const earlier = store.pendingSpawnForRun(run.id);
+        if (earlier) {
+          const outcome = await resolveSpawn(context, earlier);
+          if (outcome.kind === "bound") {
+            return succeed({
+              stepId: outcome.step.id,
+              role: outcome.step.role,
+              threadId: outcome.step.thread_id,
+              attempt: outcome.step.attempt,
+            });
+          }
+          if (outcome.kind === "conflict") return fail(`run blocked: ${outcome.reason}; the user was notified`);
+          if (outcome.kind === "unreadable") {
+            return fail(
+              `cannot verify whether the earlier start of ${earlier.role} created a thread (${outcome.reason}); retry in a minute`,
+            );
+          }
+        }
         const profiles = profilesOfRun(run);
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
         const role = profiles.roles.get(roleId);

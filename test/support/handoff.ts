@@ -1,7 +1,8 @@
 import { vi } from "vitest";
 
 import { HANDOFF_BACKOFF_MS } from "../../engine/handoff";
-import { getRun, reportRole, spawnRole, startRun, type Harness } from "./engine-harness";
+import plugin from "../../server";
+import { adopt, getRun, reportRole, spawnRole, startRun, stubSdk, type Harness } from "./engine-harness";
 
 export const START = new Date("2026-12-10T10:00:00Z").getTime();
 export const MINUTE = 60_000;
@@ -56,4 +57,11 @@ export async function needsYouCount(harness: Harness): Promise<number> {
 
 export async function deliveryOf(harness: Harness, runId: string) {
   return (await getRun(harness, runId)).delivery;
+}
+
+export async function reloadHost(harness: Harness, firstThread = 50) {
+  const next = await harness.lifecycle.reload(plugin);
+  adopt(next);
+  stubSdk(next.harness, firstThread);
+  return next.harness;
 }

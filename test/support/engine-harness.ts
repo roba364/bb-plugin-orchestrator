@@ -54,6 +54,8 @@ export function stubSdk(harness: Harness, firstThread = 1): void {
   let spawned = firstThread - 1;
   harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
   harness.sdk.stub("threads.send", () => ({}));
+  harness.sdk.stub("threads.list", () => []);
+  harness.sdk.stub("threads.experimental_listPluginMetadata", () => ({ threads: [] }));
   harness.sdk.stub("environments.experimental_create", ({ name }: { name: string }) => {
     const created = envFor(name);
     byId.set(created.id, created);

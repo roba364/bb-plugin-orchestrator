@@ -1,5 +1,6 @@
 import type { EngineContext } from "./context";
 import { settleStep, type SettleCause } from "./settle";
+import { resolveSpawns } from "./spawns";
 import { sweepRuns } from "./sweep";
 import { backfillUsage } from "./usage";
 
@@ -30,6 +31,7 @@ export async function settleRunningSteps(context: EngineContext): Promise<void> 
 }
 
 export async function sweepAll(context: EngineContext): Promise<void> {
+  await resolveSpawns(context);
   await settleRunningSteps(context);
   await sweepRuns(context);
 }

@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { blockRun } from "./block";
-import { buildBrief } from "./brief";
 import { epicChildren, firstUnclosed, managerTaskId } from "./epic";
 import { enforceManagerCheckout } from "./checkout";
 import { completeRun } from "./finish";
@@ -20,11 +19,11 @@ import {
 } from "./context";
 import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
-import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
+import { artifactFor, spawnRoleThread } from "./spawn-role";
+import { resolveSpawn } from "./spawns";
 import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
-import { spawnSettingsOf } from "./profiles/apply";
 import type { LoadResult } from "./profiles/load";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
@@ -43,10 +42,6 @@ function reason(error: unknown): string {
 }
 
 const PR_URL_PATTERN = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
-
-function artifactFor(taskKey: string, artifact: string): string {
-  return `docs/orch/${taskKey}/${artifact}`;
-}
 
 export function registerTools(context: EngineContext): void {
   const { bb, store, tracker } = context;
@@ -143,15 +138,6 @@ export function registerTools(context: EngineContext): void {
   async function blockedByWatcher(run: RunRow, summary: string): Promise<string | null> {
     if (!(await blockRun(context, run, summary, "watcher_stuck"))) return null;
     return notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${summary}`);
-  }
-
-  function rollbackOf(run: RunRow, roles: Map<string, RoleDef>) {
-    const last = store.latestEvent(run.id, "transition");
-    if (!last) return null;
-    const moved = JSON.parse(last.payload_json) as { from: string; to: string; rework: boolean; reason: string | null };
-    const artifact = roles.get(moved.from)?.artifact;
-    if (!moved.rework || moved.to !== run.state || !artifact) return null;
-    return { from: moved.from, reason: moved.reason ?? "", artifactPath: artifactFor(run.task_key, artifact) };
   }
 
   let lastLoaded: Extract<LoadResult, { ok: true }> | null = null;
@@ -355,57 +341,9 @@ export function registerTools(context: EngineContext): void {
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
         const role = profiles.roles.get(roleId);
         if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
-        const found = await findRunTask(context, run);
-        if (!found.ok) return fail(found.message);
-        const task = found.task;
-        const epic = task.parentTaskId
-          ? (
-              (await tracker.call("getTask", { taskId: task.parentTaskId })) as {
-                task: { key: string; title: string; description: string } | null;
-              }
-            ).task
-          : null;
-        let spawned;
-        let intent;
-        try {
-          const environment = await awaitReadyEnvironment(
-            bb,
-            await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
-          );
-          intent = beginSpawn(context, run, role.id);
-          spawned = await bb.sdk.threads.spawn({
-            projectId: run.project_id,
-            parentThreadId: run.manager_thread_id,
-            environment: { type: "reuse", environmentId: run.worktree_env_id },
-            ...spawnSettingsOf(role),
-            title: `${run.task_key} · ${role.id}`,
-            prompt: buildBrief({
-              role,
-              task: { key: task.key, title: task.title, description: task.description ?? "" },
-              epic,
-              worktree: { path: environment.path, branch: environment.branchName },
-              artifactPath: artifactFor(run.task_key, role.artifact),
-              earlier: store.listSteps(run.id).map((step) => ({
-                role: step.role,
-                attempt: step.attempt,
-                status: step.status,
-                artifactPath: step.artifact_path,
-                summary: step.verdict_json
-                  ? ((JSON.parse(step.verdict_json) as { summary?: string }).summary ?? null)
-                  : null,
-              })),
-              rollback: rollbackOf(run, profiles.roles),
-              prUrl: run.pr_url,
-            }),
-            parentNotifications: "off",
-            pluginMetadata: { role: role.id, runId: run.id, spawnId: intent.id },
-          });
-        } catch (error) {
-          return fail(`could not start ${roleId}: ${reason(error)}`);
-        }
-        const step = adoptSpawn(context, intent, spawned.id);
-        if (!step) return fail(`could not register the step of ${roleId}; the run needs review`);
-        return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
+        const started = await spawnRoleThread(context, run, role, profiles.roles);
+        if (!started.ok) return fail(started.message);
+        return succeed({ stepId: started.step.id, role: role.id, threadId: started.threadId, attempt: started.step.attempt });
       } finally {
         release();
       }

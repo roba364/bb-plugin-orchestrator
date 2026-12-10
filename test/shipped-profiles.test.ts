@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
 
 import { loadProfiles } from "../engine/profiles/load";
+import { activate, toolNames, useEngineHarness } from "./support/engine-harness";
+
+useEngineHarness();
 
 function shipped() {
   const loaded = loadProfiles(resolve("."));
@@ -114,5 +118,92 @@ test("the role texts carry the mandatory rules", () => {
   const shipper = roles.get("shipper")!.body;
   for (const word of ["pr-wiki-guard", "pr-body-style", "blocked", "pr_url", "AGENTS.md"]) {
     expect(shipper).toContain(word);
+  }
+});
+
+const MANAGER_TOOL_NAMES = [
+  "orch_finish",
+  "orch_next_task",
+  "orch_record_decisions",
+  "orch_spawn_role",
+  "orch_start_run",
+  "orch_transition",
+];
+
+test("the manager role has no artifact, no verdict and writes false", () => {
+  const manager = shipped().roles.get("manager")!;
+  expect(manager.writes).toBe(false);
+  expect(manager.artifact).toBeFalsy();
+  expect(manager.verdictSpec).toBeNull();
+});
+
+test("the manager role documents triage, grill, epic mode and the no-code rule", () => {
+  const { roles, chains } = shipped();
+  const body = roles.get("manager")!.body;
+  for (const chain of chains.keys()) expect(body, chain).toContain(`\`${chain}\``);
+  for (const word of [
+    "matt-grilling",
+    "AskUserQuestion",
+    "Mode: epic",
+    "Mode: task",
+    "orch_next_task",
+    "orch_record_decisions",
+    "blocked",
+    "never write code",
+    "only through the `orch_*` tools",
+    "PR merged",
+    "push",
+    "pull request",
+    "fixed by the user",
+    "choose by triage",
+    "every large sub-task",
+    "reason",
+  ]) {
+    expect(body, word).toContain(word);
+  }
+  expect(body).toMatch(/small[^.\n]*without (a )?(question|stop)/i);
+  expect(body).not.toMatch(/graph studio|handoff/i);
+});
+
+test("every orch tool named in the manager role exists and every Manager tool is named", async () => {
+  const harness = await activate();
+  const exposed = await toolNames(harness, { role: "manager" });
+  expect(exposed).toEqual(MANAGER_TOOL_NAMES);
+  const body = shipped().roles.get("manager")!.body;
+  const named = [...new Set(body.match(/orch_[a-z_]+/g) ?? [])].sort();
+  for (const name of named) expect(exposed, name).toContain(name);
+  for (const name of exposed) expect(named, name).toContain(name);
+});
+
+test("the orchestrator skill documents the three input forms, --chain and the Manager duties", () => {
+  const skill = readFileSync("skills/orchestrator/SKILL.md", "utf8");
+  for (const word of [
+    "bb orchestrator start",
+    "TASK-KEY",
+    "EPIC-KEY",
+    "text",
+    "--chain",
+    "Do nothing else",
+    "triage",
+    "grill",
+    "never writes code",
+    "push",
+  ]) {
+    expect(skill, word).toContain(word);
+  }
+  expect(skill).not.toMatch(/graph studio|handoff/i);
+});
+
+test("the shipper may push and open the pull request because /orchestrator was launched", () => {
+  const body = shipped().roles.get("shipper")!.body;
+  expect(body).toContain("/orchestrator");
+  expect(body).toMatch(/do not ask/i);
+});
+
+test("Profiles.md documents the Manager", () => {
+  const text = readFileSync("profiles/Profiles.md", "utf8");
+  expect(text).toContain("## Manager");
+  for (const word of ["orch_next_task", "orch_record_decisions", "orch-manager/", "manager_checkout_dirty", "manager_check_failed", "--chain"]) {
+    expect(text, word).toContain(word);
   }
 });

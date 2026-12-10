@@ -35,6 +35,7 @@ import {
   untilLabel,
   type VoiceAvailability,
 } from "./card-parts";
+import { ProfilesPanel } from "./components/profiles/ProfilesPanel";
 import { mountNavBadge } from "./nav-badge";
 import { TasksAppShell } from "./tracker/shell/app-shell.js";
 import { useTasksBadge } from "./tracker/shell/badge.js";
@@ -1296,6 +1297,14 @@ export default definePluginApp((app) => {
     path: "inbox",
     component: CommandCenter,
     headerContent: CommandCenterHeader,
+  });
+
+  app.slots.navPanel({
+    id: "profiles",
+    title: "Profiles",
+    icon: "UserRound",
+    path: "profiles",
+    component: ProfilesPanel,
   });
 
   app.slots.navPanel({

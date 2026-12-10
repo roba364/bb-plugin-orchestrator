@@ -40,7 +40,12 @@ async function recoverClaim(context: EngineContext, dedupKey: string): Promise<s
   const epicId = store.retroEpicId();
   const epic = epicId ? await getTaskById(context, epicId) : null;
   const marker = dedupMarker(dedupKey);
-  const match = epic ? (await epicChildren(context, epic)).find((child) => (child.description ?? "").includes(marker)) : undefined;
+  const recorded = new Set(store.listCards().map((card) => card.task_id));
+  const match = epic
+    ? (await epicChildren(context, epic))
+        .filter((child) => (child.description ?? "").includes(marker) && !CLOSED.has(child.status) && !recorded.has(child.id))
+        .at(-1)
+    : undefined;
   if (match) store.fileCard(claim.id, match.id);
   else store.dropCard(claim.id);
   return null;

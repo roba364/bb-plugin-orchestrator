@@ -111,3 +111,19 @@ test("a fresh claim blocks a second creation", async () => {
   expect(refused.text).toContain("being created");
   expect((await tasks(harness)).filter((entry) => entry.parentTaskId !== null)).toHaveLength(0);
 });
+
+test("a stale claim is not bound to a closed card of the same key", async () => {
+  const harness = await setup(true);
+  const first = JSON.parse((await tool(harness, "orch_retro_file", { ...CARD, runId: insertRun("OR-9") }, RETRO_CTX)).text);
+  const { task } = (await harness.callRpc("getTaskByKey", { taskKey: first.cardKey })) as any;
+  await harness.callRpc("updateTask", { taskId: task.id, status: "done" });
+  const second = JSON.parse((await tool(harness, "orch_retro_file", { ...CARD, runId: insertRun("OR-10") }, RETRO_CTX)).text);
+  expect(second).toMatchObject({ status: "created" });
+  expect(second.cardKey).not.toBe(first.cardKey);
+  const store = createRunStore(host!.bb.storage.database());
+  const open = store.cardByKey(CARD.dedupKey)!;
+  host!.bb.storage.database().prepare("UPDATE orch_retro_cards SET state = 'creating', task_id = NULL, created_at = 1 WHERE id = ?").run(open.id);
+  const third = JSON.parse((await tool(harness, "orch_retro_file", { ...CARD, runId: insertRun("OR-11"), observation: "later" }, RETRO_CTX)).text);
+  expect(third).toMatchObject({ status: "commented", cardKey: second.cardKey });
+  expect((await tasks(harness)).filter((entry) => entry.parentTaskId !== null)).toHaveLength(2);
+});

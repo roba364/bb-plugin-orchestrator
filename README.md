@@ -428,6 +428,8 @@ These rules cut the CI spend of pull requests that a run drives.
 
 **Story 47.** `/orchestrator ORCH-RETRO` (any case, spaces around) starts a Manager on the canonical epic in epic mode and never creates a task; without the epic or without cards it is refused (`no ORCH-RETRO epic yet: run /orchestrator-retro first`). The actual key of the epic works the same way.
 
+**Comparable runs.** Any run created after the card on another profile version counts as comparable (same chain as the card's cases, and the target role present). The moment the change was merged is not recorded, so a run that started before the merge but after the card can count.
+
 **Not covered by tests.** The quality of the hypotheses, the choice of problem runs, reading the transcripts and obeying the no-merge rule are model behaviour; a real `gh run list` and a live card to PR to merge to check chain are checked by hand (ORCH-11 checklist).
 
 ## Develop

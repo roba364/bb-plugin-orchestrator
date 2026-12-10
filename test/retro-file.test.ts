@@ -203,3 +203,17 @@ test("only the retro thread may file, and the run must exist", async () => {
   expect(unknown.text).toContain("no-such-run");
   expect(await allTasks(harness)).toHaveLength(0);
 });
+
+test("a sub-task titled ORCH-RETRO is not taken for the epic", async () => {
+  const harness = await activate();
+  await seedProject(harness, "OR", LAUNCHER_PROJECT);
+  enrollRetroThread();
+  const { projects } = (await harness.callRpc("listProjects", {})) as any;
+  const projectId = projects[0].id as string;
+  const parent = ((await harness.callRpc("createTask", { projectId, title: "Something else", description: "" })) as any).task;
+  await harness.callRpc("createTask", { projectId, title: "ORCH-RETRO", description: "pilot", parentTaskId: parent.id });
+  const result = await file(harness);
+  expect(result.body).toMatchObject({ status: "created", epicKey: "OR-3", cardKey: "OR-4" });
+  const epics = (await allTasks(harness)).filter((entry) => entry.title === "ORCH-RETRO" && entry.parentTaskId === null);
+  expect(epics.map((entry) => entry.key)).toEqual(["OR-3"]);
+});

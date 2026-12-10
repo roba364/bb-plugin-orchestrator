@@ -1,9 +1,12 @@
-import { vi } from "vitest";
+import { rmSync } from "node:fs";
+import { afterAll, beforeAll, vi } from "vitest";
 
 import {
   activate,
   driveToWorker,
+  envDir,
   host,
+  managerDir,
   PR_URL,
   reportRole,
   roleCtx,
@@ -15,6 +18,7 @@ import {
   writeArtifact,
   type Harness,
 } from "./engine-harness";
+import { disposeFakeGh } from "./fake-gh";
 import { stubUsage, usageRow } from "./usage";
 
 export const REPORT_A = "# Work\n\nFirst attempt: the export loop is guarded.\n";
@@ -49,8 +53,31 @@ export async function twoWorkerAttempts(harness: Harness, runId: string) {
   return { first, second };
 }
 
+function disposer(harness: Harness) {
+  const dirs = [envDir, managerDir];
+  return async () => {
+    vi.useRealTimers();
+    await harness.lifecycle.dispose();
+    disposeFakeGh();
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  };
+}
+
+async function limitedRun(harness: Harness, start: () => Promise<{ text: string; isError: boolean }>) {
+  const second = await start();
+  await must(second);
+  const limited = JSON.parse(second.text).runId as string;
+  await twoWorkerAttempts(harness, limited);
+  host!.bb.storage
+    .database()
+    .prepare("UPDATE orch_steps SET artifact_text = NULL, artifact_sha256 = NULL WHERE run_id = ?")
+    .run(limited);
+  return limited;
+}
+
 export async function buildFeed() {
   const harness = await activate();
+  const dispose = disposer(harness);
   const rows = stubUsage(harness);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-10T10:00:00Z"));
@@ -83,16 +110,38 @@ export async function buildFeed() {
   await must(await tool(harness, "orch_finish", { runId: shipped, status: "blocked", reason: "stop" }));
 
   vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
-  const second = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "implement", reason: "limited" });
-  await must(second);
-  const limited = JSON.parse(second.text).runId as string;
-  await twoWorkerAttempts(harness, limited);
-  host!.bb.storage
-    .database()
-    .prepare("UPDATE orch_steps SET artifact_text = NULL, artifact_sha256 = NULL WHERE run_id = ?")
-    .run(limited);
+  const limited = await limitedRun(harness, () =>
+    tool(harness, "orch_start_run", { taskKey: "OR-1", chain: "implement", reason: "limited" }),
+  );
   vi.useRealTimers();
-  return { harness, research, shipped, limited, prUrl: PR_URL };
+  return { harness, research, shipped, limited, prUrl: PR_URL, dispose };
+}
+
+export async function buildLimitedFeed() {
+  const harness = await activate();
+  stubUsage(harness);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+  const limited = await limitedRun(harness, async () => {
+    const run = await startRun(harness, "implement");
+    return { text: JSON.stringify(run), isError: false };
+  });
+  vi.useRealTimers();
+  return { harness, limited };
+}
+
+export const FEED_BUILD_TIMEOUT_MS = 180_000;
+
+export function useSharedFeed() {
+  let built: Awaited<ReturnType<typeof buildFeed>> | undefined;
+  beforeAll(async () => {
+    built = await buildFeed();
+  }, FEED_BUILD_TIMEOUT_MS);
+  afterAll(async () => {
+    await built?.dispose();
+    built = undefined;
+  });
+  return () => built!;
 }
 
 export type Feed = Awaited<ReturnType<typeof buildFeed>>;

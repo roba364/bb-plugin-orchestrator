@@ -1,16 +1,14 @@
 import { z } from "zod";
 
 import { enforceManagerCheckout } from "./checkout";
-import { findTask, type EngineContext, type TrackerTask } from "./context";
+import { findManagerTask, findTask, getTaskById, type EngineContext, type TrackerTask } from "./context";
 import type { ManagerRow } from "./store/runs";
 import { clipTaskText } from "./task-text";
 import { fail, succeed } from "./tools";
 
 const CLOSED = new Set(["done", "in_review", "canceled"]);
 
-export async function epicChildren(context: EngineContext, epicKey: string): Promise<TrackerTask[] | null> {
-  const epic = await findTask(context, epicKey);
-  if (!epic) return null;
+export async function epicChildren(context: EngineContext, epic: TrackerTask): Promise<TrackerTask[]> {
   const { tasks } = (await context.tracker.call("listAllTasks", {
     projectId: epic.projectId,
     parentTaskId: epic.id,
@@ -25,16 +23,20 @@ function describe(description: string | null | undefined): { description: string
   return { description: clipped.text, truncated: clipped.truncated };
 }
 
-export async function manageableTaskError(
-  context: EngineContext,
-  manager: ManagerRow,
-  taskKey: string,
-): Promise<string | null> {
-  if (taskKey === manager.task_key) return null;
-  const children = manager.epic === 1 ? await epicChildren(context, manager.task_key) : null;
-  if (children?.some((child) => child.key === taskKey)) return null;
-  return `${taskKey} is neither the task of this Manager nor a sub-task of its epic`;
+export async function managerTaskId(context: EngineContext, manager: ManagerRow): Promise<string | null> {
+  return manager.task_id ?? (await findManagerTask(context, manager))?.id ?? null;
 }
+
+export async function managesTask(context: EngineContext, manager: ManagerRow, task: TrackerTask): Promise<boolean> {
+  const ownId = await managerTaskId(context, manager);
+  if (ownId === task.id) return true;
+  if (manager.epic !== 1 || !ownId) return false;
+  const epic = await getTaskById(context, ownId);
+  const children = epic ? await epicChildren(context, epic) : [];
+  return children.some((child) => child.id === task.id);
+}
+
+const NOT_MANAGED = (taskKey: string) => `${taskKey} is neither the task of this Manager nor a sub-task of its epic`;
 
 export function isClosed(task: TrackerTask): boolean {
   return CLOSED.has(task.status);
@@ -55,11 +57,11 @@ export function registerEpicTools(context: EngineContext): void {
       const unclean = await enforceManagerCheckout(context, ctx.threadId);
       if (unclean) return unclean;
       const manager = store.getActingManager(ctx.threadId);
-      if (!manager || manager.epic !== 1 || manager.task_key !== epicKey) {
+      const epic = manager?.epic === 1 ? await findTask(context, epicKey) : null;
+      if (!manager || !epic || (await managerTaskId(context, manager)) !== epic.id) {
         return fail(`this thread is not the epic Manager of ${epicKey}`);
       }
-      const children = await epicChildren(context, epicKey);
-      if (!children) return fail(`epic ${epicKey} not found`);
+      const children = await epicChildren(context, epic);
       const next = firstUnclosed(children);
       return succeed({
         epicKey,
@@ -68,7 +70,7 @@ export function registerEpicTools(context: EngineContext): void {
               key: next.key,
               title: next.title,
               status: next.status,
-              activeRunId: store.activeRunForTask(next.key)?.id ?? null,
+              activeRunId: store.activeRunForTask(next)?.id ?? null,
               ...describe(next.description),
             }
           : null,
@@ -88,10 +90,9 @@ export function registerEpicTools(context: EngineContext): void {
       if (unclean) return unclean;
       const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail("this thread is not the Manager");
-      const refused = await manageableTaskError(context, manager, taskKey);
-      if (refused) return fail(refused);
       const task = await findTask(context, taskKey);
       if (!task) return fail(`task ${taskKey} not found`);
+      if (!(await managesTask(context, manager, task))) return fail(NOT_MANAGED(taskKey));
       return succeed({ key: task.key, title: task.title, status: task.status, description: task.description ?? "" });
     },
   });
@@ -106,10 +107,9 @@ export function registerEpicTools(context: EngineContext): void {
       if (unclean) return unclean;
       const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail("this thread is not the Manager");
-      const refused = await manageableTaskError(context, manager, taskKey);
-      if (refused) return fail(refused);
       const task = await findTask(context, taskKey);
       if (!task) return fail(`task ${taskKey} not found`);
+      if (!(await managesTask(context, manager, task))) return fail(NOT_MANAGED(taskKey));
       const description = [task.description ?? "", `## Decisions (grill)\n${decisions}`]
         .filter((part) => part.trim().length > 0)
         .join("\n\n");

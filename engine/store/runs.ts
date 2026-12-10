@@ -9,6 +9,7 @@ export type ManagerRow = {
   thread_id: string;
   project_id: string;
   task_key: string;
+  task_id: string | null;
   epic: number;
   fixed_chain: string | null;
   checkout_env_id: string | null;
@@ -22,6 +23,7 @@ export type ManagerRow = {
 export type RunRow = {
   id: string;
   task_key: string;
+  task_id: string | null;
   chain: string;
   state: string;
   status: RunStatus;
@@ -96,8 +98,18 @@ export type EventRow = {
   payload_json: string;
 };
 
+export class ActiveRunExistsError extends Error {
+  constructor(
+    readonly taskId: string,
+    readonly existing: RunRow | undefined,
+  ) {
+    super(`task ${taskId} already has an active run${existing ? ` ${existing.id}` : ""}`);
+  }
+}
+
 export type NewRun = {
   taskKey: string;
+  taskId: string;
   chain: string;
   state: string;
   managerThreadId: string;
@@ -123,16 +135,18 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       checkoutEnvId?: string | null;
       checkoutBaseSha?: string | null;
       checkoutBaseRef?: string | null;
+      taskId?: string | null;
     } = { epic: false, fixedChain: null },
   ): void {
     db.prepare(
       `INSERT OR REPLACE INTO orch_managers
-         (thread_id, project_id, task_key, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (thread_id, project_id, task_key, task_id, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       threadId,
       projectId,
       taskKey,
+      options.taskId ?? null,
       options.epic ? 1 : 0,
       options.fixedChain,
       options.checkoutEnvId ?? null,
@@ -159,25 +173,33 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
 
   function createRun(input: NewRun): RunRow {
     const id = randomUUID();
-    db.prepare(
-      `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
-         worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, profile_snapshot, base_sha, created_at)
-       VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      id,
-      input.taskKey,
-      input.chain,
-      input.state,
-      input.managerThreadId,
-      input.worktreeEnvId,
-      input.worktreePath,
-      input.worktreeBranch,
-      input.projectId,
-      input.profileVersion,
-      input.profileSnapshot,
-      input.baseSha ?? null,
-      Date.now(),
-    );
+    try {
+      db.prepare(
+        `INSERT INTO orch_runs (id, task_key, task_id, chain, state, status, manager_thread_id,
+           worktree_env_id, worktree_path, worktree_branch, project_id, profile_version, profile_snapshot, base_sha, created_at)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        input.taskKey,
+        input.taskId,
+        input.chain,
+        input.state,
+        input.managerThreadId,
+        input.worktreeEnvId,
+        input.worktreePath,
+        input.worktreeBranch,
+        input.projectId,
+        input.profileVersion,
+        input.profileSnapshot,
+        input.baseSha ?? null,
+        Date.now(),
+      );
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) {
+        throw new ActiveRunExistsError(input.taskId, activeRunForTask({ id: input.taskId, key: input.taskKey }));
+      }
+      throw error;
+    }
     return getRun(id)!;
   }
 
@@ -252,10 +274,12 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     return db.prepare("SELECT * FROM orch_runs WHERE id = ?").get(id) as RunRow | undefined;
   }
 
-  function activeRunForTask(taskKey: string): RunRow | undefined {
+  function activeRunForTask(task: { id: string; key: string }): RunRow | undefined {
     return db
-      .prepare("SELECT * FROM orch_runs WHERE task_key = ? AND status = 'active' LIMIT 1")
-      .get(taskKey) as RunRow | undefined;
+      .prepare(
+        "SELECT * FROM orch_runs WHERE status = 'active' AND (task_id = ? OR (task_id IS NULL AND task_key = ?)) ORDER BY created_at, rowid LIMIT 1",
+      )
+      .get(task.id, task.key) as RunRow | undefined;
   }
 
   function activeRunForManager(threadId: string): RunRow | undefined {

@@ -4,11 +4,13 @@ import { z } from "zod";
 
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
-import { epicChildren, firstUnclosed } from "./epic";
+import { epicChildren, firstUnclosed, managerTaskId } from "./epic";
 import { enforceManagerCheckout } from "./checkout";
 import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
+  findManagerTask,
+  findRunTask,
   findTask,
   linkedBbProject,
   profilesOf,
@@ -22,7 +24,7 @@ import { notifyManager } from "./notify";
 import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
-import type { RunRow, StepRow } from "./store/runs";
+import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
 
 const ROLE_TOOLS = ["orch_report"];
@@ -47,6 +49,21 @@ function artifactFor(taskKey: string, artifact: string): string {
 
 export function registerTools(context: EngineContext): void {
   const { bb, store, tracker } = context;
+
+  async function removeWorktree(environmentId: string): Promise<string> {
+    try {
+      await bb.sdk.environments.delete({ environmentId });
+      return `the worktree ${environmentId} was removed`;
+    } catch (error) {
+      return `cleanup of worktree ${environmentId} failed (${reason(error)}); remove it manually`;
+    }
+  }
+
+  function activeRunMessage(taskKey: string, run: RunRow | undefined): string {
+    return run
+      ? `task ${taskKey} already has an active run ${run.id} (state ${run.state}, Manager ${run.manager_thread_id})`
+      : `task ${taskKey} already has an active run`;
+  }
 
   function reject(run: RunRow, payload: Record<string, unknown>, text: string): PluginAgentToolResult {
     store.recordEvent(run.id, "transition_rejected", { from: run.state, ...payload });
@@ -164,27 +181,30 @@ export function registerTools(context: EngineContext): void {
       if (unclean) return unclean;
       const manager = store.getActingManager(ctx.threadId);
       if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
+      const task = await findTask(context, taskKey);
+      if (!task) return fail(`task ${taskKey} not found`);
       if (manager.epic === 1) {
-        if (taskKey === manager.task_key) {
-          return fail(`${taskKey} is the epic itself; start its sub-tasks one by one (orch_next_task tells which)`);
+        const epic = await findManagerTask(context, manager);
+        if (!epic) return fail(`epic ${manager.task_key} not found`);
+        if (task.id === epic.id) {
+          return fail(`${task.key} is the epic itself; start its sub-tasks one by one (orch_next_task tells which)`);
         }
-        const children = await epicChildren(context, manager.task_key);
-        if (!children) return fail(`epic ${manager.task_key} not found`);
-        if (!children.some((child) => child.key === taskKey)) {
-          return fail(`${taskKey} is not a sub-task of ${manager.task_key}`);
+        const children = await epicChildren(context, epic);
+        if (!children.some((child) => child.id === task.id)) {
+          return fail(`${task.key} is not a sub-task of ${epic.key}`);
         }
         const expected = firstUnclosed(children);
-        if (!expected || expected.key !== taskKey) {
+        if (!expected || expected.id !== task.id) {
           return fail(
             expected
-              ? `${taskKey} is not the next sub-task of ${manager.task_key}; the next one is ${expected.key}`
-              : `every sub-task of ${manager.task_key} is closed`,
+              ? `${task.key} is not the next sub-task of ${epic.key}; the next one is ${expected.key}`
+              : `every sub-task of ${epic.key} is closed`,
           );
         }
         if (store.activeRunForManager(ctx.threadId)) {
           return fail("the previous run of this Manager is still active; finish it before the next sub-task");
         }
-      } else if (manager.task_key !== taskKey) {
+      } else if ((await managerTaskId(context, manager)) !== task.id) {
         return fail(`this thread is not the Manager of ${taskKey}`);
       }
       if (manager.fixed_chain && manager.fixed_chain !== chainId) {
@@ -196,19 +216,18 @@ export function registerTools(context: EngineContext): void {
       if (!chain) {
         return fail(`unknown chain "${chainId}"; available: ${[...profiles.chains.keys()].join(", ")}`);
       }
-      const task = await findTask(context, taskKey);
-      if (!task) return fail(`task ${taskKey} not found`);
       const projectId = await linkedBbProject(context, task);
       if (!projectId) return fail(UNLINKED_PROJECT);
-      if (store.activeRunForTask(taskKey)) return fail(`task ${taskKey} already has an active run`);
-      const release = context.reserve(`task:${taskKey}`);
+      const existing = store.activeRunForTask(task);
+      if (existing) return fail(activeRunMessage(task.key, existing));
+      const release = context.reserve(`task:${task.id}`);
       if (!release) return fail(`task ${taskKey} already has a run starting`);
       try {
         let created;
         try {
           created = await bb.sdk.environments.experimental_create({
             projectId,
-            name: `orch/${taskKey}`,
+            name: `orch/${task.key}`,
             hold: "user",
             wait: true,
           });
@@ -219,28 +238,30 @@ export function registerTools(context: EngineContext): void {
         try {
           environment = await awaitReadyEnvironment(bb, created);
         } catch (error) {
-          let cleanup = `the worktree ${created.id} was removed`;
-          try {
-            await bb.sdk.environments.delete({ environmentId: created.id });
-          } catch (cleanupError) {
-            cleanup = `cleanup of worktree ${created.id} failed (${reason(cleanupError)}); remove it manually`;
-          }
-          return fail(`the worktree did not become ready: ${reason(error)}; ${cleanup}`);
+          return fail(`the worktree did not become ready: ${reason(error)}; ${await removeWorktree(created.id)}`);
         }
         const baseSha = environment.path ? await headOf(environment.path) : null;
-        const run = store.createRun({
-          taskKey,
-          chain: chain.id,
-          state: chain.initial,
-          managerThreadId: ctx.threadId,
-          worktreeEnvId: environment.id,
-          worktreePath: environment.path,
-          worktreeBranch: environment.branchName,
-          projectId,
-          profileVersion: profiles.version,
-          profileSnapshot: JSON.stringify(profiles.files),
-          baseSha,
-        });
+        let run;
+        try {
+          run = store.createRun({
+            taskKey: task.key,
+            taskId: task.id,
+            chain: chain.id,
+            state: chain.initial,
+            managerThreadId: ctx.threadId,
+            worktreeEnvId: environment.id,
+            worktreePath: environment.path,
+            worktreeBranch: environment.branchName,
+            projectId,
+            profileVersion: profiles.version,
+            profileSnapshot: JSON.stringify(profiles.files),
+            baseSha,
+          });
+        } catch (error) {
+          if (!(error instanceof ActiveRunExistsError)) throw error;
+          const cleanup = await removeWorktree(environment.id);
+          return fail(`${activeRunMessage(task.key, error.existing)}; ${cleanup}`);
+        }
         store.recordEvent(run.id, "worktree_created", {
           environmentId: environment.id,
           branchName: environment.branchName,
@@ -258,7 +279,7 @@ export function registerTools(context: EngineContext): void {
         }
         return succeed({
           runId: run.id,
-          taskKey,
+          taskKey: task.key,
           chain: chain.id,
           state: run.state,
           profileVersion: run.profile_version,
@@ -321,8 +342,9 @@ export function registerTools(context: EngineContext): void {
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
         const role = profiles.roles.get(roleId);
         if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
-        const task = await findTask(context, run.task_key);
-        if (!task) return fail(`task ${run.task_key} not found`);
+        const found = await findRunTask(context, run);
+        if (!found.ok) return fail(found.message);
+        const task = found.task;
         const epic = task.parentTaskId
           ? (
               (await tracker.call("getTask", { taskId: task.parentTaskId })) as {
@@ -511,16 +533,20 @@ export function registerTools(context: EngineContext): void {
         }
         const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
         const problems: string[] = [];
-        const task = await findTask(context, run.task_key).catch(() => null);
         try {
-          if (!task) throw new Error(`task ${run.task_key} not found`);
-          await tracker.call("createComment", {
-            taskId: task.id,
-            body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
-              shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
-            }`,
-            notify: false,
-          });
+          const found = await findRunTask(context, run);
+          if (!found.ok) {
+            store.recordEvent(run.id, "task_missing", { message: found.message });
+            problems.push(found.message);
+          } else {
+            await tracker.call("createComment", {
+              taskId: found.task.id,
+              body: `**${role.id} · attempt ${step.attempt} · ${checked.status}**\n\n${checked.summary}\n\n${location}${
+                shipped.pr_url && shipped.status === "ok" ? `\nPull request: ${shipped.pr_url}` : ""
+              }`,
+              notify: false,
+            });
+          }
         } catch (error) {
           store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
           problems.push(`comment failed: ${reason(error)}`);

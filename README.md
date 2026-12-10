@@ -311,6 +311,33 @@ The engine keeps a run moving when the Manager cannot be reached or is lost.
   the retry and replacement counters, clears the banner and sweeps the run.
 - **Constants:** the limits above are engine constants, not profile settings.
 
+## Run identity
+
+A run and its Manager are bound to the stable `task_id` of the tracker task, not
+to its key. `task_key` stays the key at the start of the run and keeps naming the
+artifact path (`docs/orch/<key>/…`), the worktree (`orch/<key>`) and the labels, so
+a task that moves to another tracker project or whose project prefix is renamed
+neither changes the checkout of the run nor sends a granted role to another one.
+
+- **One active run per task:** `orch_start_run` and `bb orchestrator start` find the
+  task by the old or the new key and refuse with the id, state and Manager of the
+  active run (`already has an active run`); `bb orchestrator start` creates no
+  Manager thread or checkout in that case. A partial unique index on
+  `orch_runs (task_id)` for active runs backs the in-process reservation. A new run
+  starts once the earlier one is `done` or `blocked`.
+- **Work by id:** role comments, the `in_review` status, the block comment and the
+  PR-merge comment go to the task by its id, so they survive a move or a prefix
+  rename. The Manager is matched with the task, and with the sub-tasks of its epic,
+  by id too.
+- **Task deleted:** `orch_spawn_role` and `orch_finish done` refuse and say that
+  the task no longer exists; `orch_finish blocked` still works and records
+  `task_missing`; a role report is accepted with a problem note; a merged PR
+  finishes the run `done` with `task_missing`.
+- **Old rows:** at startup `task_id` is backfilled from the task key or its alias.
+  Rows whose task is gone keep `task_id` NULL and are matched by `task_key`. Of two
+  active runs of one task the older gets the id, the other gets
+  `task_identity_conflict` and is left running.
+
 ## Merge-ready notice
 
 While a run waits in `watcher`, the `orch-pr-watch` service (every minute) tells

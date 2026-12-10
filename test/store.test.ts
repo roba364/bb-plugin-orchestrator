@@ -1,8 +1,10 @@
 import Database from "better-sqlite3";
 import { expect, test } from "vitest";
 
+import { backfillTaskIds } from "../engine/store/identity";
 import { ENGINE_MIGRATIONS, migrateEngine } from "../engine/store/migrations";
-import { createRunStore } from "../engine/store/runs";
+import { ActiveRunExistsError, createRunStore } from "../engine/store/runs";
+import { createTasksStore } from "../tracker/db";
 
 test("runs created before the worktree columns stay readable after migration", () => {
   const db = new Database(":memory:");
@@ -41,6 +43,7 @@ test("old orch_runs rows stay readable after the scope migration", () => {
   expect(store.getRun("run-old")).toMatchObject({ base_sha: null, plan_sha: null });
   const created = store.createRun({
     taskKey: "OR-2",
+    taskId: "t-OR-2",
     chain: "research",
     state: "scout",
     managerThreadId: "thr-2",
@@ -85,6 +88,7 @@ test("orch_pr_feedback is created and keys are delivered once and released with 
   const store = createRunStore(db);
   const run = store.createRun({
     taskKey: "OR-1",
+    taskId: "t-OR-1",
     chain: "oneshot",
     state: "watcher",
     managerThreadId: "thr-1",
@@ -203,6 +207,7 @@ test("only one pending spawn per run", () => {
   const store = createRunStore(db);
   const run = store.createRun({
     taskKey: "OR-1",
+    taskId: "t-OR-1",
     chain: "research",
     state: "scout",
     managerThreadId: "thr-1",
@@ -225,7 +230,7 @@ test("only one pending spawn per run", () => {
 test("orch_pr_ready is created empty after the migration and takes only candidate or notified", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
-  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 1).forEach((statement, index) => {
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.findIndex((statement) => statement.includes("orch_pr_ready"))).forEach((statement, index) => {
     db.exec(statement);
     db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
   });
@@ -246,4 +251,112 @@ test("orch_pr_ready is created empty after the migration and takes only candidat
   expect(() => db.prepare("UPDATE orch_pr_ready SET state = 'other' WHERE run_id = 'run-old'").run()).toThrow();
   store.deleteReady("run-old");
   expect(store.getReady("run-old")).toBeUndefined();
+});
+
+function legacyDb() {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  const cutoff = ENGINE_MIGRATIONS.findIndex((statement) => statement.includes("task_id"));
+  ENGINE_MIGRATIONS.slice(0, cutoff).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  return db;
+}
+
+function legacyRun(db: Database.Database, id: string, taskKey: string, createdAt: number, status = "active") {
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES (?, ?, 'research', 'scout', ?, 'thr-1', 'env-1', 'proj_x', 'sha', ?)`,
+  ).run(id, taskKey, status, createdAt);
+}
+
+function trackerOf(db: Database.Database) {
+  const tasks = createTasksStore(db as never);
+  const original = tasks.createProject({ name: "Orchestrator", prefix: "OR", color: "blue" });
+  const other = tasks.createProject({ name: "Other", prefix: "NEW", color: "red" });
+  return { tasks, original, other };
+}
+
+const NEW_RUN = {
+  chain: "research",
+  state: "scout",
+  managerThreadId: "thr-1",
+  worktreeEnvId: "env-1",
+  worktreePath: "/tmp/x",
+  worktreeBranch: "b",
+  projectId: "proj_x",
+  profileVersion: "sha",
+  profileSnapshot: "{}",
+};
+
+test("runs and managers created before the task id column are backfilled", () => {
+  const db = legacyDb();
+  const { tasks, original, other } = trackerOf(db);
+  const alive = tasks.createTask({ projectId: original.id, title: "Alive" });
+  const moved = tasks.createTask({ projectId: original.id, title: "Moved" });
+  tasks.moveTaskToProject(moved.id, other.id);
+  legacyRun(db, "run-alive", alive.key, 1);
+  legacyRun(db, "run-moved", moved.key, 2);
+  legacyRun(db, "run-gone", "ZZ-9", 3);
+  db.prepare(
+    "INSERT INTO orch_managers (thread_id, project_id, task_key, created_at) VALUES ('thr-m', 'proj_x', ?, 1)",
+  ).run(alive.key);
+  migrateEngine(db);
+  migrateEngine(db);
+  backfillTaskIds(db);
+  backfillTaskIds(db);
+  const store = createRunStore(db);
+  expect(store.getRun("run-alive")).toMatchObject({ task_id: alive.id });
+  expect(store.getRun("run-moved")).toMatchObject({ task_id: moved.id });
+  expect(store.getRun("run-gone")).toMatchObject({ task_id: null });
+  expect(store.getManager("thr-m")).toMatchObject({ task_id: alive.id });
+  const movedNow = tasks.getTask(moved.id)!;
+  expect(movedNow.key).not.toBe(moved.key);
+  expect(store.activeRunForTask({ id: moved.id, key: movedNow.key })?.id).toBe("run-moved");
+  expect(store.activeRunForTask({ id: moved.id, key: moved.key })?.id).toBe("run-moved");
+  expect(store.listEvents("run-gone")).toEqual([]);
+  expect(store.activeRunForTask({ id: "unrelated", key: "ZZ-9" })?.id).toBe("run-gone");
+  expect(store.activeRunForTask({ id: "unrelated", key: "ZZ-8" })).toBeUndefined();
+});
+
+test("two legacy active runs of one moved task keep the oldest and flag the other", () => {
+  const db = legacyDb();
+  const { tasks, original, other } = trackerOf(db);
+  const task = tasks.createTask({ projectId: original.id, title: "Twice" });
+  const oldKey = task.key;
+  const moved = tasks.moveTaskToProject(task.id, other.id).task;
+  legacyRun(db, "run-old", oldKey, 1);
+  legacyRun(db, "run-new", moved.key, 2);
+  migrateEngine(db);
+  expect(() => backfillTaskIds(db)).not.toThrow();
+  backfillTaskIds(db);
+  const store = createRunStore(db);
+  expect(store.getRun("run-old")).toMatchObject({ task_id: task.id, status: "active" });
+  expect(store.getRun("run-new")).toMatchObject({ task_id: null, status: "active" });
+  expect(store.listEvents("run-new").map((event) => event.kind)).toEqual(["task_identity_conflict"]);
+  expect(store.listEvents("run-old")).toEqual([]);
+});
+
+test("backfill is a no-op without tracker tables", () => {
+  const db = legacyDb();
+  legacyRun(db, "run-old", "OR-1", 1);
+  migrateEngine(db);
+  expect(() => backfillTaskIds(db)).not.toThrow();
+  expect(createRunStore(db).getRun("run-old")).toMatchObject({ task_id: null });
+});
+
+test("a second active run for one task id is rejected by the store", () => {
+  const db = new Database(":memory:");
+  migrateEngine(db);
+  const store = createRunStore(db);
+  const first = store.createRun({ ...NEW_RUN, taskKey: "OR-1", taskId: "t-1" });
+  expect(() => store.createRun({ ...NEW_RUN, taskKey: "NEW-1", taskId: "t-1" })).toThrow(ActiveRunExistsError);
+  expect(store.createRun({ ...NEW_RUN, taskKey: "OR-2", taskId: "t-2" }).task_id).toBe("t-2");
+  expect(store.finishRun(first.id, "done")).toBe(true);
+  const second = store.createRun({ ...NEW_RUN, taskKey: "NEW-1", taskId: "t-1" });
+  expect(second.id).not.toBe(first.id);
+  expect(store.blockRun(second.id)).toBe(true);
+  expect(store.createRun({ ...NEW_RUN, taskKey: "NEW-1", taskId: "t-1" }).status).toBe("active");
 });

@@ -16,7 +16,7 @@ afterEach(() => {
   trackerFaults.calls.length = 0;
 });
 
-const lookups = () => trackerFaults.calls.filter((method) => method === "getTaskByKey").length;
+const lookups = () => trackerFaults.calls.filter((method) => method === "getTask").length;
 
 test("task titles are cached between list calls and refetched after the TTL", async () => {
   const harness = await activate();
@@ -39,7 +39,7 @@ test("task titles are cached between list calls and refetched after the TTL", as
 test("a failed title lookup is not cached", async () => {
   const harness = await activate();
   await startRun(harness, "research");
-  trackerFaults.failing.add("getTaskByKey");
+  trackerFaults.failing.add("getTask");
   const failed = (await harness.callRpc("orchListRuns", {})) as any;
   expect(failed.runs[0].taskTitle).toBeNull();
   trackerFaults.failing.clear();

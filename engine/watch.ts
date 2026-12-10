@@ -1,5 +1,5 @@
 import { blockRun } from "./block";
-import { findTask, type EngineContext } from "./context";
+import { findRunTask, type EngineContext } from "./context";
 import { completeRun } from "./finish";
 import { notifyManager } from "./notify";
 import { retireLeft, retireReady, syncReadiness } from "./pr-ready";
@@ -49,13 +49,14 @@ export function createPrWatcher(context: EngineContext) {
       return;
     }
     try {
-      const task = await findTask(context, run.task_key);
-      if (!task) throw new Error(`task ${run.task_key} not found`);
-      await context.tracker.call("createComment", {
-        taskId: task.id,
-        body: `**PR merged**\n\n${run.pr_url}`,
-        notify: false,
-      });
+      const found = await findRunTask(context, run);
+      if (found.ok) {
+        await context.tracker.call("createComment", {
+          taskId: found.task.id,
+          body: `**PR merged**\n\n${run.pr_url}`,
+          notify: false,
+        });
+      }
     } catch (error) {
       store.recordEvent(run.id, "comment_failed", { reason: reasonOf(error) });
     }

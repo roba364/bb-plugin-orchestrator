@@ -6,6 +6,7 @@ import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
 import { reconcileRunningSteps, sweepAll } from "./reconcile";
 import { registerRpc } from "./rpc";
+import { backfillTaskIds } from "./store/identity";
 import { migrateEngine } from "./store/migrations";
 import { createRunStore } from "./store/runs";
 import { runStart, START_COMMAND } from "./start";
@@ -30,6 +31,7 @@ export function registerEngine(
 ) {
   const db = bb.storage.database();
   migrateEngine(db);
+  backfillTaskIds(db);
   const context: EngineContext = { bb, store: createRunStore(db, { onEvent: publishEvent(bb) }), tracker, needsYou, withdrawNeedsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
   registerEpicTools(context);

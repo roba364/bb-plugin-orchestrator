@@ -103,7 +103,7 @@ export async function enforceManagerCheckout(
   threadId: string,
 ): Promise<PluginAgentToolResult | null> {
   const { store } = context;
-  const manager = store.getManager(threadId);
+  const manager = store.getActingManager(threadId);
   if (!manager) return null;
   const active = store.activeRunForManager(threadId);
   const inspection = await inspectManagerCheckout(context, manager);

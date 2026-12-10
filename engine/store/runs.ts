@@ -125,6 +125,28 @@ export class ActiveRunExistsError extends Error {
   }
 }
 
+export type RetroCardRow = {
+  id: string;
+  dedup_key: string;
+  task_id: string | null;
+  state: "creating" | "filed" | "closed";
+  fields_json: string;
+  profile_version: string;
+  baseline_json: string;
+  created_at: number;
+};
+
+export type RetroCaseRow = { card_id: string; run_id: string; step_id: string | null; observation: string; created_at: number };
+
+export type RetroCheckRow = {
+  card_id: string;
+  outcome: string;
+  decision: string;
+  run_ids_json: string;
+  evidence: string;
+  created_at: number;
+};
+
 export type NewRun = {
   taskKey: string;
   taskId: string;
@@ -824,6 +846,98 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       .all(...taskIds) as ManagerRow[];
   }
 
+  function retroEpicId(): string | undefined {
+    return (db.prepare("SELECT task_id FROM orch_retro_epic LIMIT 1").get() as { task_id: string } | undefined)?.task_id;
+  }
+
+  function setRetroEpic(taskId: string): void {
+    db.transaction(() => {
+      db.prepare("DELETE FROM orch_retro_epic").run();
+      db.prepare("INSERT INTO orch_retro_epic (task_id) VALUES (?)").run(taskId);
+    })();
+  }
+
+  function cardByKey(dedupKey: string): RetroCardRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_retro_cards WHERE dedup_key = ? AND state IN ('creating', 'filed')")
+      .get(dedupKey) as RetroCardRow | undefined;
+  }
+
+  function getCard(id: string): RetroCardRow | undefined {
+    return db.prepare("SELECT * FROM orch_retro_cards WHERE id = ?").get(id) as RetroCardRow | undefined;
+  }
+
+  function cardOfTask(taskId: string): RetroCardRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_retro_cards WHERE task_id = ? ORDER BY created_at DESC, rowid DESC")
+      .get(taskId) as RetroCardRow | undefined;
+  }
+
+  function listCards(): RetroCardRow[] {
+    return db.prepare("SELECT * FROM orch_retro_cards WHERE state != 'creating' ORDER BY created_at, rowid").all() as RetroCardRow[];
+  }
+
+  function claimCard(card: { id: string; dedupKey: string; fieldsJson: string; profileVersion: string; baselineJson: string }): boolean {
+    try {
+      db.prepare(
+        `INSERT INTO orch_retro_cards (id, dedup_key, task_id, state, fields_json, profile_version, baseline_json, created_at)
+         VALUES (?, ?, NULL, 'creating', ?, ?, ?, ?)`,
+      ).run(card.id, card.dedupKey, card.fieldsJson, card.profileVersion, card.baselineJson, Date.now());
+      return true;
+    } catch (error) {
+      if (error instanceof Error && /UNIQUE constraint failed/.test(error.message)) return false;
+      throw error;
+    }
+  }
+
+  function fileCard(id: string, taskId: string): void {
+    db.prepare("UPDATE orch_retro_cards SET state = 'filed', task_id = ? WHERE id = ?").run(taskId, id);
+  }
+
+  function closeCard(id: string): void {
+    db.prepare("UPDATE orch_retro_cards SET state = 'closed' WHERE id = ?").run(id);
+  }
+
+  function dropCard(id: string): void {
+    db.prepare("DELETE FROM orch_retro_cards WHERE id = ? AND state = 'creating'").run(id);
+  }
+
+  function hasCase(cardId: string, runId: string): boolean {
+    return db.prepare("SELECT 1 FROM orch_retro_cases WHERE card_id = ? AND run_id = ?").get(cardId, runId) !== undefined;
+  }
+
+  function addCase(input: { cardId: string; runId: string; stepId: string | null; observation: string }): void {
+    db.prepare(
+      "INSERT INTO orch_retro_cases (card_id, run_id, step_id, observation, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).run(input.cardId, input.runId, input.stepId, input.observation, Date.now());
+  }
+
+  function removeCase(cardId: string, runId: string): void {
+    db.prepare("DELETE FROM orch_retro_cases WHERE card_id = ? AND run_id = ?").run(cardId, runId);
+  }
+
+  function listCases(cardId: string): RetroCaseRow[] {
+    return db
+      .prepare("SELECT * FROM orch_retro_cases WHERE card_id = ? ORDER BY created_at, rowid")
+      .all(cardId) as RetroCaseRow[];
+  }
+
+  function recordNoFinding(runId: string): boolean {
+    return db.prepare("INSERT OR IGNORE INTO orch_retro_runs (run_id, dedup_key, outcome) VALUES (?, '', 'no_finding')").run(runId).changes > 0;
+  }
+
+  function addCheck(input: { cardId: string; outcome: string; decision: string; runIds: string[]; evidence: string }): void {
+    db.prepare(
+      "INSERT INTO orch_retro_checks (card_id, outcome, decision, run_ids_json, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(input.cardId, input.outcome, input.decision, JSON.stringify([...input.runIds].sort()), input.evidence, Date.now());
+  }
+
+  function listChecks(cardId: string): RetroCheckRow[] {
+    return db
+      .prepare("SELECT * FROM orch_retro_checks WHERE card_id = ? ORDER BY created_at, rowid")
+      .all(cardId) as RetroCheckRow[];
+  }
+
   function addRetroThread(threadId: string): void {
     db.prepare("INSERT OR IGNORE INTO orch_retro_threads (thread_id) VALUES (?)").run(threadId);
   }
@@ -842,6 +956,23 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     managersOfTasks,
     addRetroThread,
     isRetroThread,
+    retroEpicId,
+    setRetroEpic,
+    cardByKey,
+    getCard,
+    cardOfTask,
+    listCards,
+    claimCard,
+    fileCard,
+    closeCard,
+    dropCard,
+    hasCase,
+    addCase,
+    removeCase,
+    listCases,
+    recordNoFinding,
+    addCheck,
+    listChecks,
     createManager,
     setDirtySig,
     getManager,

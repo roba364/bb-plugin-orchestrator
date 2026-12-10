@@ -5,7 +5,9 @@ import { fail, succeed } from "../tools";
 import { buildRunCase } from "./case";
 import { backfillCiSnapshots } from "./ci";
 import { loadBundles } from "./feed";
+import { retroFile } from "./file";
 import { buildMetrics } from "./metrics";
+import { CARD_METRICS } from "./card";
 
 const DEFAULT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const COMMENT_LIMIT = 20;
@@ -79,6 +81,33 @@ export function registerRetroTools(context: EngineContext): void {
       });
       if (!task) view.gaps.push(`task ${run.task_key} no longer exists in the tracker`);
       return succeed(view);
+    },
+  });
+
+  bb.agents.registerTool({
+    name: "orch_retro_file",
+    description:
+      "File a retro card in the ORCH-RETRO epic (created if missing, found by its stable link otherwise). One card is one mechanism and one changed variable. An open card with the same dedupKey gets a comment instead of a new task; the same run never adds a second case. Pass { runId, outcome: 'no_finding', note } when the analysis found nothing. Retro thread only.",
+    parameters: z.object({
+      runId: z.string().min(1),
+      stepId: z.string().optional(),
+      dedupKey: z.string().optional(),
+      title: z.string().optional(),
+      observation: z.string().optional(),
+      cause: z.string().optional(),
+      alternatives: z.array(z.string()).optional(),
+      change: z.string().optional(),
+      baseline: z.string().optional(),
+      targetMetric: z.object({ role: z.string().optional(), metric: z.enum(CARD_METRICS) }).optional(),
+      qualityGuard: z.string().optional(),
+      controlExample: z.string().optional(),
+      nextComparable: z.string().optional(),
+      outcome: z.string().optional(),
+      note: z.string().optional(),
+    }),
+    async execute(input, ctx) {
+      if (!store.isRetroThread(ctx.threadId)) return fail(NOT_RETRO);
+      return retroFile(context, input, { projectId: ctx.projectId });
     },
   });
 }

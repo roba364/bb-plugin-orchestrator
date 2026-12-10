@@ -225,6 +225,7 @@ test("a replaced Manager is refused by every Manager tool", async () => {
   const calls: [string, unknown][] = [
     ["orch_start_run", { taskKey: "OR-1", chain: "research", reason: "again" }],
     ["orch_next_task", { epicKey: "OR-1" }],
+    ["orch_get_task", { taskKey: "OR-1" }],
     ["orch_record_decisions", { taskKey: "OR-1", decisions: "x" }],
     ["orch_spawn_role", { runId, role: "scout" }],
     ["orch_transition", { runId, to: "done" }],

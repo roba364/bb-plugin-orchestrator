@@ -138,6 +138,7 @@ async function everyTool(harness: Harness, runId: string, epic: string) {
   return [
     await tool(harness, "orch_start_run", { taskKey: "OR-2", chain: "research", reason: "x" }),
     await tool(harness, "orch_next_task", { epicKey: epic }),
+    await tool(harness, "orch_get_task", { taskKey: "OR-2" }),
     await tool(harness, "orch_record_decisions", { taskKey: "OR-2", decisions: "x" }),
     await tool(harness, "orch_spawn_role", { runId, role: "scout" }),
     await tool(harness, "orch_transition", { runId, to: "done" }),

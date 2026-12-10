@@ -155,3 +155,8 @@ PR text:
 Fix-push budget:
 
 - A fix push is an accepted shipper `ok` after the pull request was opened with a `HEAD` that differs from the previously pushed one. When `fix_push_budget` pushes are spent, `orch_transition worker` from the watcher is refused, the run is `blocked` with a Needs you card and the event `fix_budget_exhausted`. The Runs tab shows the counter.
+
+## Retro
+- `roles/retro.md` is not a chain role: it belongs to the retro thread that `bb orchestrator retro` starts (`/orchestrator-retro`). The thread gets the tools `orch_metrics`, `orch_run_case`, `orch_retro_file` and `orch_retro_verify`, no skills and no worker environment. Neither the Manager nor a chain role sees these tools.
+- The retro thread never merges a pull request and writes nothing to a pull request; it files cards in the ORCH-RETRO epic. The orchestrator carries a card to a pull request with `/orchestrator ORCH-RETRO`, and the user merges.
+- Run metrics group by `profile_version`, the version of this profile set at the start of the run, so a card can be checked against runs of a newer version. Definitions, the stand mark `bb orchestrator mark <run> --stand "<note>"` and the card format are in the README, section "Retro and ORCH-RETRO".

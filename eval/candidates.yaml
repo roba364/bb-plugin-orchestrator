@@ -1,0 +1,21 @@
+runs_per_candidate: 2
+candidates:
+  - { id: claude-opus-5-5-medium, role: manager, provider: claude-code, model: claude-opus-5-5, reasoning: medium, base: true }
+  - { id: gpt-6.2-sol-medium, role: manager, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-sonnet-5-5-medium, role: manager, provider: claude-code, model: claude-sonnet-5-5, reasoning: medium }
+  - { id: claude-sonnet-5-5-medium, role: scout, provider: claude-code, model: claude-sonnet-5-5, reasoning: medium, base: true }
+  - { id: gpt-6-luna-high-fast, role: scout, provider: codex, model: gpt-6-luna, reasoning: high, service_tier: fast }
+  - { id: gpt-6.2-sol-medium, role: scout, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-opus-5-5-medium, role: planner, provider: claude-code, model: claude-opus-5-5, reasoning: medium, base: true }
+  - { id: gpt-6.2-sol-medium, role: planner, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-sonnet-5-5-medium, role: worker, provider: claude-code, model: claude-sonnet-5-5, reasoning: medium, base: true }
+  - { id: gpt-6-luna-high-fast, role: worker, provider: codex, model: gpt-6-luna, reasoning: high, service_tier: fast }
+  - { id: gpt-6.2-sol-medium, role: worker, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-opus-5-5-high, role: reviewer, provider: claude-code, model: claude-opus-5-5, reasoning: high, base: true }
+  - { id: gpt-6.2-sol-medium, role: reviewer, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-haiku-5-5-medium, role: shipper, provider: claude-code, model: claude-haiku-5-5, reasoning: medium, base: true }
+  - { id: gpt-6-luna-medium, role: shipper, provider: codex, model: gpt-6-luna, reasoning: medium }
+  - { id: claude-sonnet-5-5-medium, role: watcher, provider: claude-code, model: claude-sonnet-5-5, reasoning: medium, base: true }
+  - { id: gpt-6.2-sol-medium, role: watcher, provider: codex, model: gpt-6.2-sol, reasoning: medium }
+  - { id: claude-opus-5-5-medium, role: retro, provider: claude-code, model: claude-opus-5-5, reasoning: medium, base: true }
+  - { id: gpt-6.2-sol-medium, role: retro, provider: codex, model: gpt-6.2-sol, reasoning: medium }

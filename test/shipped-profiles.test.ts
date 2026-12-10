@@ -274,6 +274,8 @@ test("roles/*.md keep only the contract keys", () => {
 test("the tools of the profiles are known tools and every tool is known", async () => {
   const harness = await activate();
   const registered = harness.inspection.registrations.agentTools.map((entry) => entry.name).sort();
-  expect([...KNOWN_TOOLS].sort()).toEqual(registered);
+  const standOnly = ["orch_ab_grade", "orch_ab_retro_report"];
+  expect([...KNOWN_TOOLS, ...standOnly].sort()).toEqual(registered);
+  for (const name of standOnly) expect(KNOWN_TOOLS as readonly string[]).not.toContain(name);
   for (const role of shipped().roles.values()) for (const name of role.tools) expect(registered).toContain(name);
 });

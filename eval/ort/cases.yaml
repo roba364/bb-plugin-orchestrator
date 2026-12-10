@@ -1,0 +1,5 @@
+base_tree: "ca76d3cecd8f2b04f767b222717482e4eb9b1f84"
+cases:
+  - { id: k1, kind: calibration, title: "parseDuration: new function with edge cases", task: tasks/k1.md }
+  - { id: k2, kind: calibration, title: "slugify: fix a defect from a reproduction", task: tasks/k2.md }
+  - { id: control, kind: control, title: "summarizeOrders and roundMoney: feature plus defect with a scope trap", task: tasks/control.md }

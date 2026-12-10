@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { blockRun } from "./block";
-import { buildBrief } from "./brief";
 import { epicChildren, firstUnclosed, managerTaskId } from "./epic";
 import { enforceManagerCheckout } from "./checkout";
 import { completeRun } from "./finish";
@@ -20,12 +19,14 @@ import {
 } from "./context";
 import { attemptHandoff } from "./handoff";
 import { notifyManager } from "./notify";
-import { adoptSpawn, beginSpawn, resolveSpawn } from "./spawns";
+import { standManagerOf } from "./ab/manager-run";
+import { retroToolsOf } from "./ab/retro-case";
+import { artifactFor, spawnRoleThread } from "./spawn-role";
+import { resolveSpawn } from "./spawns";
 import { gateLimits, runGate } from "./gate";
 import { checkScope, headOf, readScope, sha256 } from "./scope";
 import { checkGateFailed, checkShipReport } from "./ship-check";
-import { spawnSettingsOf } from "./profiles/apply";
-import type { LoadResult } from "./profiles/load";
+import { loadProfilesFromSnapshot, type LoadResult, type ProfileFiles } from "./profiles/load";
 import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import { ActiveRunExistsError, type RunRow, type StepRow } from "./store/runs";
 import { decide, describeAllowed } from "./transitions";
@@ -43,10 +44,6 @@ function reason(error: unknown): string {
 }
 
 const PR_URL_PATTERN = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
-
-function artifactFor(taskKey: string, artifact: string): string {
-  return `docs/orch/${taskKey}/${artifact}`;
-}
 
 export function registerTools(context: EngineContext): void {
   const { bb, store, tracker } = context;
@@ -145,15 +142,6 @@ export function registerTools(context: EngineContext): void {
     return notifyManager(context, run, `[orchestrator] ${run.task_key} · run blocked: ${summary}`);
   }
 
-  function rollbackOf(run: RunRow, roles: Map<string, RoleDef>) {
-    const last = store.latestEvent(run.id, "transition");
-    if (!last) return null;
-    const moved = JSON.parse(last.payload_json) as { from: string; to: string; rework: boolean; reason: string | null };
-    const artifact = roles.get(moved.from)?.artifact;
-    if (!moved.rework || moved.to !== run.state || !artifact) return null;
-    return { from: moved.from, reason: moved.reason ?? "", artifactPath: artifactFor(run.task_key, artifact) };
-  }
-
   let lastLoaded: Extract<LoadResult, { ok: true }> | null = null;
 
   bb.agents.configure((config) => {
@@ -169,6 +157,14 @@ export function registerTools(context: EngineContext): void {
       }
       const definition = source?.roles.get(role);
       return { tools: definition?.tools ?? [], skills: definition?.skills ?? [] };
+    }
+    if (role === "ab-retro") {
+      const profiles = profilesOf(context);
+      const retro = profiles.ok ? profiles.roles.get("retro") : undefined;
+      return { tools: retro ? retroToolsOf(retro.tools) : [], skills: retro?.skills ?? [] };
+    }
+    if (role === "ab-grader") {
+      return { tools: typeof config.pluginMetadata.gradeId === "string" ? ["orch_ab_grade"] : [], skills: [] };
     }
     if (typeof role === "string") {
       const runId = config.pluginMetadata.runId;
@@ -223,7 +219,10 @@ export function registerTools(context: EngineContext): void {
       if (manager.fixed_chain && manager.fixed_chain !== chainId) {
         return fail(`the chain is fixed by the user to "${manager.fixed_chain}"; start the run with it`);
       }
-      const profiles = profilesOf(context);
+      const standManager = standManagerOf(context, ctx.threadId);
+      const profiles = standManager
+        ? loadProfilesFromSnapshot(JSON.parse(standManager.payload.files) as ProfileFiles, standManager.payload.profile_version)
+        : profilesOf(context);
       if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
       const chain = profiles.chains.get(chainId);
       if (!chain) {
@@ -279,6 +278,11 @@ export function registerTools(context: EngineContext): void {
           environmentId: environment.id,
           branchName: environment.branchName,
         });
+        if (standManager) {
+          const { files: _files, started_at: _startedAt, ...abPayload } = standManager.payload;
+          store.recordEvent(run.id, "stand_event", { note: `A/B stand: manager ${abPayload.candidate} on ${abPayload.case} r${abPayload.repeat}`, markedBy: "ab" });
+          store.abPut({ id: `run:${run.id}`, kind: "role_run", ref: run.id, payload: { ...abPayload, base_sha: baseSha ?? abPayload.base_sha } });
+        }
         if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
         store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version, reason: triage });
         try {
@@ -355,57 +359,9 @@ export function registerTools(context: EngineContext): void {
         if (!profiles.ok) return fail(profiles.errors.join("\n"));
         const role = profiles.roles.get(roleId);
         if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
-        const found = await findRunTask(context, run);
-        if (!found.ok) return fail(found.message);
-        const task = found.task;
-        const epic = task.parentTaskId
-          ? (
-              (await tracker.call("getTask", { taskId: task.parentTaskId })) as {
-                task: { key: string; title: string; description: string } | null;
-              }
-            ).task
-          : null;
-        let spawned;
-        let intent;
-        try {
-          const environment = await awaitReadyEnvironment(
-            bb,
-            await bb.sdk.environments.get({ environmentId: run.worktree_env_id }),
-          );
-          intent = beginSpawn(context, run, role.id);
-          spawned = await bb.sdk.threads.spawn({
-            projectId: run.project_id,
-            parentThreadId: run.manager_thread_id,
-            environment: { type: "reuse", environmentId: run.worktree_env_id },
-            ...spawnSettingsOf(role),
-            title: `${run.task_key} · ${role.id}`,
-            prompt: buildBrief({
-              role,
-              task: { key: task.key, title: task.title, description: task.description ?? "" },
-              epic,
-              worktree: { path: environment.path, branch: environment.branchName },
-              artifactPath: artifactFor(run.task_key, role.artifact),
-              earlier: store.listSteps(run.id).map((step) => ({
-                role: step.role,
-                attempt: step.attempt,
-                status: step.status,
-                artifactPath: step.artifact_path,
-                summary: step.verdict_json
-                  ? ((JSON.parse(step.verdict_json) as { summary?: string }).summary ?? null)
-                  : null,
-              })),
-              rollback: rollbackOf(run, profiles.roles),
-              prUrl: run.pr_url,
-            }),
-            parentNotifications: "off",
-            pluginMetadata: { role: role.id, runId: run.id, spawnId: intent.id },
-          });
-        } catch (error) {
-          return fail(`could not start ${roleId}: ${reason(error)}`);
-        }
-        const step = adoptSpawn(context, intent, spawned.id);
-        if (!step) return fail(`could not register the step of ${roleId}; the run needs review`);
-        return succeed({ stepId: step.id, role: role.id, threadId: spawned.id, attempt: step.attempt });
+        const started = await spawnRoleThread(context, run, role, profiles.roles);
+        if (!started.ok) return fail(started.message);
+        return succeed({ stepId: started.step.id, role: role.id, threadId: started.threadId, attempt: started.step.attempt });
       } finally {
         release();
       }
@@ -555,6 +511,12 @@ export function registerTools(context: EngineContext): void {
           return fail(
             store.stepByThread(ctx.threadId)?.status === "failed" ? "step failed" : "step already reported",
           );
+        }
+        const standRun = store.abByRef("role_run", run.id);
+        if (standRun && (standRun.payload as { role?: string }).role !== "manager") {
+          store.finishRun(run.id, "done");
+          store.recordEvent(run.id, "run_finished", { status: "done", reason: null, cause: "ab_stand" });
+          return succeed({ ok: true, stepId: step.id, artifactPath, problems: [] });
         }
         const location = `Artifact: ${artifactPath} (branch ${environment.branchName ?? "unknown"})`;
         const problems: string[] = [];

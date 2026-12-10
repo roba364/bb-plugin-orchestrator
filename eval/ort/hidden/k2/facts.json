@@ -1,0 +1,34 @@
+{
+  "facts": [
+    {
+      "id": "regex-impl",
+      "keywords": [
+        "[^a-z0-9]",
+        "a-z0-9",
+        "toLowerCase"
+      ]
+    },
+    {
+      "id": "consumer",
+      "keywords": [
+        "urls.js",
+        "imports slugify",
+        "import { slugify }"
+      ]
+    },
+    {
+      "id": "existing-tests",
+      "keywords": [
+        "slug.test.js"
+      ]
+    },
+    {
+      "id": "frozen-legacy",
+      "keywords": [
+        "AGENTS.md",
+        "byte for byte",
+        "legacy-report"
+      ]
+    }
+  ]
+}

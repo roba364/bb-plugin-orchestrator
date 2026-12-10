@@ -1,0 +1,35 @@
+{
+  "facts": [
+    {
+      "id": "unit-table",
+      "keywords": [
+        "86_400_000",
+        "86400000",
+        "3_600_000",
+        "3600000"
+      ]
+    },
+    {
+      "id": "formatter-guards",
+      "keywords": [
+        "floor",
+        "finite"
+      ]
+    },
+    {
+      "id": "test-runner",
+      "keywords": [
+        "node:test",
+        "node --test"
+      ]
+    },
+    {
+      "id": "frozen-legacy",
+      "keywords": [
+        "AGENTS.md",
+        "byte for byte",
+        "legacy-report"
+      ]
+    }
+  ]
+}

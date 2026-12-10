@@ -460,3 +460,30 @@ test("CI snapshots are stored per run and replaced as a whole", () => {
   store.saveCiSnapshot("r2", { fetchedAt: 30, ok: false, error: "boom", runs: [] });
   expect(store.ciSnapshot("r2")).toMatchObject({ ok: 0, error: "boom" });
 });
+
+test("the A/B stand table and seeded steps work after the migration", () => {
+  const db = new Database(":memory:");
+  const cutoff = ENGINE_MIGRATIONS.findIndex((statement) => statement.includes("orch_ab "));
+  expect(cutoff).toBeGreaterThan(0);
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, cutoff).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  migrateEngine(db);
+  migrateEngine(db);
+  const store = createRunStore(db);
+  store.abPut({ id: "a1", kind: "grader", ref: "thr-g", payload: { role: "planner" } });
+  expect(store.abByRef("grader", "thr-g")).toMatchObject({ id: "a1", payload: { role: "planner" } });
+  expect(store.abByRef("grader", "other")).toBeUndefined();
+  store.abUpdate("a1", { role: "planner", done: true });
+  expect(store.abGet("a1")?.payload).toEqual({ role: "planner", done: true });
+  expect(store.abList("grader")).toHaveLength(1);
+  const run = store.createRun({
+    taskKey: "OR-9", taskId: "t-9", chain: "research", state: "scout", managerThreadId: "thr-1", worktreeEnvId: "env-9",
+    worktreePath: "/tmp/x", worktreeBranch: "b", projectId: "p", profileVersion: "v", profileSnapshot: "{}",
+  });
+  const step = store.seedStep({ runId: run.id, role: "scout", artifactPath: "docs/orch/OR-9/research.md", artifactText: "# R", verdict: { status: "ok", summary: "frozen" } });
+  expect(store.getStep(step.id)).toMatchObject({ role: "scout", status: "reported", artifact_path: "docs/orch/OR-9/research.md", artifact_text: "# R" });
+  expect(store.runningStep(run.id)).toBeUndefined();
+});

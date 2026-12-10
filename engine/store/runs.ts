@@ -633,6 +633,72 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
       .get(threadId) as StepRow | undefined;
   }
 
+  function seedStep(input: {
+    runId: string;
+    role: string;
+    artifactPath: string;
+    artifactText: string;
+    sha256?: string;
+    verdict: unknown;
+  }): StepRow {
+    const id = randomUUID();
+    const previous = db
+      .prepare("SELECT COUNT(*) AS count FROM orch_steps WHERE run_id = ? AND role = ?")
+      .get(input.runId, input.role) as { count: number };
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO orch_steps (id, run_id, role, thread_id, attempt, status, verdict_json, artifact_path, artifact_text,
+         artifact_sha256, started_at, ended_at, handoff_delivered_at)
+       VALUES (?, ?, ?, ?, ?, 'reported', ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      input.runId,
+      input.role,
+      `frozen:${id}`,
+      previous.count + 1,
+      JSON.stringify(input.verdict),
+      input.artifactPath,
+      input.artifactText,
+      input.sha256 ?? null,
+      now,
+      now,
+      now,
+    );
+    return db.prepare("SELECT * FROM orch_steps WHERE id = ?").get(id) as StepRow;
+  }
+
+  type AbRow = { id: string; kind: string; ref: string; payload: Record<string, unknown>; created_at: number };
+
+  function abRowOf(row: { id: string; kind: string; ref: string; payload_json: string; created_at: number } | undefined): AbRow | undefined {
+    return row ? { id: row.id, kind: row.kind, ref: row.ref, payload: JSON.parse(row.payload_json) as Record<string, unknown>, created_at: row.created_at } : undefined;
+  }
+
+  function abPut(input: { id: string; kind: string; ref: string; payload: Record<string, unknown> }): void {
+    db.prepare("INSERT INTO orch_ab (id, kind, ref, payload_json, created_at) VALUES (?, ?, ?, ?, ?)").run(
+      input.id,
+      input.kind,
+      input.ref,
+      JSON.stringify(input.payload),
+      Date.now(),
+    );
+  }
+
+  function abGet(id: string): AbRow | undefined {
+    return abRowOf(db.prepare("SELECT * FROM orch_ab WHERE id = ?").get(id) as never);
+  }
+
+  function abByRef(kind: string, ref: string): AbRow | undefined {
+    return abRowOf(db.prepare("SELECT * FROM orch_ab WHERE kind = ? AND ref = ? ORDER BY created_at DESC LIMIT 1").get(kind, ref) as never);
+  }
+
+  function abList(kind: string): AbRow[] {
+    return (db.prepare("SELECT * FROM orch_ab WHERE kind = ? ORDER BY created_at, rowid").all(kind) as never[]).map((row) => abRowOf(row)!);
+  }
+
+  function abUpdate(id: string, payload: Record<string, unknown>): void {
+    db.prepare("UPDATE orch_ab SET payload_json = ? WHERE id = ?").run(JSON.stringify(payload), id);
+  }
+
   function failStep(stepId: string): boolean {
     return (
       db
@@ -978,6 +1044,12 @@ export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
     getManager,
     getActingManager,
     createRun,
+    seedStep,
+    abPut,
+    abGet,
+    abByRef,
+    abList,
+    abUpdate,
     setPlanSha,
     setPrUrl,
     setMergedAt,

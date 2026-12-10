@@ -236,6 +236,30 @@ new migrations at the end of the list.
 
 What a role runs on lives in `profiles/<role>.yaml` (provider, model, reasoning, optional `service_tier`, skills, tools, `writes`, `selection`); its prompt and contract (`artifact`, `verdict`, `long_lived`) stay in `roles/<role>.md`. The loader refuses a role without every field. The profile is applied to the real thread: `threads.spawn` gets the provider, model, reasoning and tier, and `bb.agents.configure` gives the thread exactly the listed skills and tools. `selection` stays `pending` until a model is chosen by A/B tests. The format, the table of what enforces each key and the limits are in `profiles/Profiles.md`, section Role profiles.
 
+## A/B stand
+
+The stand picks the model of each role from measurements, not by assignment. Everything is in `eval/` and `engine/ab/`; the live runs are done by hand, in this order.
+
+```
+bb orchestrator ab prepare <sandbox-dir>                       # commit eval/ort/base on ab/base
+bb orchestrator ab run <role> <candidate> [--case <id>] [--repeat <n>] [--approved-extra]
+bb orchestrator ab collect <run id | retro id> [--observation <file>]
+bb orchestrator ab grade <run id>                              # planner and reviewer only
+bb orchestrator ab freeze                                      # commit eval/freeze.json; run once, before the control runs
+bb orchestrator ab report [--role <role>]                      # eval/results/<role>.md
+bb orchestrator ab select [--role <role>] [--apply]            # --apply writes provider/model/reasoning/service_tier and selection into profiles/<role>.yaml
+```
+
+- **Cases.** `eval/ort/` is a small JS library with three tasks: `k1` and `k2` calibrate the rubric and the script, `control` is measured after the freeze. `ab run` refuses `control` before the freeze and a calibration case after it. Hidden checks live in `eval/ort/hidden/<case>/` and are not in the role's checkout; reading them fails the measurement (`peeked`).
+- **Snapshot.** A role starts from frozen inputs (`eval/ort/frozen/<case>/`, committed on top of the same base tree with a fixed date, so every candidate of a case sees the same base SHA and the same brief). The run uses the chain `ab-<role>`, is marked as a stand event and closes after the report. The Manager is measured as a whole run on `ab-manager` (scout, planner, worker, reviewer; no shipper, watcher or PR); the other roles use the base profile. The retro runs on seeded stand runs and has no tool that files cards.
+- **Candidates.** `eval/candidates.yaml` lists the 19 candidates, two runs each. Changing the model and the route at once is refused. A candidate may carry `route: { tools, skills }`.
+- **Result record.** `eval/results/<role>/<candidate>/<case>-r<n>.json`: snapshot fingerprint, input revision, provider/model/reasoning/tier, quality, reworks, time, usage with its source, cost with its source (`unknown`, never `0`), interventions, `peeked`, freeze commit.
+- **Cost.** `eval/prices.yaml` holds USD per Mtok (source: third-party aggregators, 2026-12-10). A model without an entry, or a tier without its own entry (`gpt-6-luna@fast`), costs `unknown`. Tokens are billed additively (input, cached, output); a missing cached rate bills cached tokens at the input rate (`price_table_cached_at_input_rate`). Long-prompt surcharges are not applied.
+- **Rule.** Accepted in every run and no intervention, then fewer reworks, then time, then cost. Time or cost within 20% counts as equal: the cheaper candidate is chosen and no winner is declared (`tie`). A candidate accepted in one run of two is `unstable`; an unknown cost where it matters gives `needs_cost`.
+- **Extra runs.** A repeat above the planned two needs `--approved-extra` (only after the user agreed): at most one per candidate and eight in total.
+- **Grader.** `gpt-6.2-sol` in its own thread, with the rubric (`eval/rubric/`) and the artifact stripped of model, provider and candidate names; only that thread has `orch_ab_grade`.
+- **Freeze.** `eval/freeze.json` holds the hashes of the rubric, the cases, the candidates, `engine/ab/select.ts`, `engine/ab/evaluate.ts` and the prices; `ab run` refuses a control measurement if any of them changed after the freeze commit. Metrics and the rubric are described in `eval/README.md`.
+
 ## Profiles tab
 
 The **Profiles** panel (`/plugins/orchestrator/profiles`) is read-only. It shows

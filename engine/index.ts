@@ -1,6 +1,9 @@
 import type { BbPluginApi, PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 
 import { createReservations, type EngineContext, type Tracker } from "./context";
+import { AB_COMMAND, runAb } from "./ab/command";
+import { registerGradeTool } from "./ab/grade";
+import { registerRetroReportTool } from "./ab/retro-case";
 import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
@@ -38,16 +41,19 @@ export function registerEngine(
   registerTools(context);
   registerEpicTools(context);
   registerRetroTools(context);
+  registerGradeTool(context);
+  registerRetroReportTool(context);
   registerRpc(context);
   registerEvents(context);
   bb.background.schedule("orch-sweep", "* * * * *", () => sweepAll(context));
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
   bb.background.service("orch-pr-watch", { start: createPrWatcher(context).start });
   return {
-    commands: [START_COMMAND, MARK_COMMAND, RETRO_COMMAND],
+    commands: [START_COMMAND, MARK_COMMAND, RETRO_COMMAND, AB_COMMAND],
     start: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> =>
       runStart(context, argv, ctx),
     mark: (argv: string[]): Promise<PluginCliResult> => runMark(context, argv),
     retro: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> => runRetro(context, argv, ctx),
+    ab: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> => runAb(context, argv, ctx),
   };
 }

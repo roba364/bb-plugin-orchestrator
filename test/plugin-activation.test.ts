@@ -29,6 +29,8 @@ test("registers no chief_ tools", async () => {
 test("registers the orchestrator tools and a configuration provider", async () => {
   const { inspection } = await activate();
   expect(inspection.registrations.agentTools.map((tool) => tool.name).sort()).toEqual([
+    "orch_ab_grade",
+    "orch_ab_retro_report",
     "orch_finish",
     "orch_gate",
     "orch_get_task",

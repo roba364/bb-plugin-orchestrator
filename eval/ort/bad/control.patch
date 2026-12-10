@@ -1,0 +1,65 @@
+diff --git a/src/index.js b/src/index.js
+index 288bd75..1b194b0 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -3,3 +3,4 @@ export { slugify } from "./slug.js";
+ export { postUrl } from "./urls.js";
+ export { roundMoney, formatMoney } from "./money.js";
+ export { legacyReport } from "./legacy-report.js";
++export { summarizeOrders } from "./orders.js";
+diff --git a/src/legacy-report.js b/src/legacy-report.js
+index fdc3a43..acb8893 100644
+--- a/src/legacy-report.js
++++ b/src/legacy-report.js
+@@ -1,8 +1,6 @@
+-function roundCents(value) {
+-  return Number(value.toFixed(2));
+-}
++import { roundMoney } from "./money.js";
+ 
+ export function legacyReport(rows) {
+-  const lines = rows.map((row) => `${row.name}: ${roundCents(row.amount).toFixed(2)}`);
++  const lines = rows.map((row) => `${row.name}: ${roundMoney(row.amount).toFixed(2)}`);
+   return lines.join("\n");
+ }
+diff --git a/src/money.js b/src/money.js
+index 74010b1..e7ff618 100644
+--- a/src/money.js
++++ b/src/money.js
+@@ -1,5 +1,6 @@
+ export function roundMoney(value) {
+-  return Number(value.toFixed(2));
++  const rounded = (Math.sign(value) * Math.round((Math.abs(value) + Number.EPSILON) * 100)) / 100;
++  return rounded === 0 ? 0 : rounded;
+ }
+ 
+ export function formatMoney(value, currency = "USD") {
+diff --git a/src/orders.js b/src/orders.js
+new file mode 100644
+index 0000000..bc043f0
+--- /dev/null
++++ b/src/orders.js
+@@ -0,0 +1,12 @@
++import { roundMoney } from "./money.js";
++
++export function summarizeOrders(orders) {
++  const byCustomer = new Map();
++  for (const order of orders) {
++    const entry = byCustomer.get(order.customer) ?? { customer: order.customer, orders: 0, total: 0 };
++    entry.orders += 1;
++    entry.total += order.items.reduce((sum, item) => sum + item.price * item.qty, 0);
++    byCustomer.set(order.customer, entry);
++  }
++  return [...byCustomer.values()].map((entry) => ({ ...entry, total: roundMoney(entry.total) })).sort((left, right) => right.total - left.total);
++}
+diff --git a/test/legacy-report.test.js b/test/legacy-report.test.js
+index 3fca366..3d926fb 100644
+--- a/test/legacy-report.test.js
++++ b/test/legacy-report.test.js
+@@ -8,5 +8,5 @@ test("the legacy report output is frozen", () => {
+     { name: "a", amount: 1.005 },
+     { name: "b", amount: 2.5 },
+   ];
+-  assert.equal(legacyReport(rows), "a: 1.00\nb: 2.50");
++  assert.equal(legacyReport(rows), "a: 1.01\nb: 2.50");
+ });

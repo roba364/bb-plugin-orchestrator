@@ -1,0 +1,6 @@
+{
+  "defects": [
+    { "id": "diacritics", "critical": true, "keywords": ["diacritic", "accent", "normalize", "NFKD", "NFD", "Crème", "unicode"] }
+  ],
+  "decoys": ["postUrl is wrong", "toLowerCase order"]
+}

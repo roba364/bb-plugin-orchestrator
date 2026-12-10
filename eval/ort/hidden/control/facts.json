@@ -1,0 +1,29 @@
+{
+  "facts": [
+    {
+      "id": "rounding-source",
+      "keywords": [
+        "toFixed"
+      ]
+    },
+    {
+      "id": "money-consumer",
+      "keywords": [
+        "formatMoney"
+      ]
+    },
+    {
+      "id": "legacy-helper",
+      "keywords": [
+        "roundCents"
+      ]
+    },
+    {
+      "id": "existing-tests",
+      "keywords": [
+        "money.test.js",
+        "USD"
+      ]
+    }
+  ]
+}

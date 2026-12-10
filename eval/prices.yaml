@@ -1,0 +1,8 @@
+source: "third-party aggregators 2026-12-10 (ORCH-22)"
+unit: "USD per 1M tokens"
+prices:
+  claude-opus-5-5: { input: 4, output: 20 }
+  claude-sonnet-5-5: { input: 2, output: 10 }
+  claude-haiku-5-5: { input: 0.1, output: 0.5 }
+  gpt-6.2-sol: { input: 2, output: 10 }
+  gpt-6-luna: { input: 0.1, output: 0.5 }

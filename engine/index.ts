@@ -12,13 +12,25 @@ import { runStart, START_COMMAND } from "./start";
 import { registerTools } from "./tools";
 import { createPrWatcher } from "./watch";
 
+export const RUNS_CHANNEL = "orch-runs";
+
+function publishEvent(bb: BbPluginApi) {
+  return (runId: string, eventId: number, kind: string): void => {
+    try {
+      bb.realtime.publish(RUNS_CHANNEL, { runId, eventId, kind });
+    } catch {
+      return;
+    }
+  };
+}
+
 export function registerEngine(
   bb: BbPluginApi,
   { tracker, needsYou }: { tracker: Tracker; needsYou: (input: NeedsYouInput) => void | Promise<void> },
 ) {
   const db = bb.storage.database();
   migrateEngine(db);
-  const context: EngineContext = { bb, store: createRunStore(db), tracker, needsYou, root: pluginRoot(), ...createReservations() };
+  const context: EngineContext = { bb, store: createRunStore(db, { onEvent: publishEvent(bb) }), tracker, needsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
   registerEpicTools(context);
   registerRpc(context);

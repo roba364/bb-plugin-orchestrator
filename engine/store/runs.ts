@@ -80,7 +80,9 @@ export type NewRun = {
   baseSha?: string | null;
 };
 
-export function createRunStore(db: EngineDb) {
+export type RunStoreOptions = { onEvent?: (runId: string, eventId: number, kind: string) => void };
+
+export function createRunStore(db: EngineDb, options: RunStoreOptions = {}) {
   function createManager(
     threadId: string,
     projectId: string,
@@ -354,12 +356,10 @@ export function createRunStore(db: EngineDb) {
   }
 
   function recordEvent(runId: string, kind: string, payload: unknown = {}): void {
-    db.prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES (?, ?, ?, ?)").run(
-      runId,
-      Date.now(),
-      kind,
-      JSON.stringify(payload),
-    );
+    const inserted = db
+      .prepare("INSERT INTO orch_events (run_id, ts, kind, payload_json) VALUES (?, ?, ?, ?)")
+      .run(runId, Date.now(), kind, JSON.stringify(payload));
+    options.onEvent?.(runId, Number(inserted.lastInsertRowid), kind);
   }
 
   function listReworks(runId: string): { loop: string; count: number }[] {

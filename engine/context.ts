@@ -13,13 +13,15 @@ export type NeedsYouInput = {
   taskKey: string;
   threadId: string;
   projectId: string;
+  silent?: boolean;
 };
 
 export type EngineContext = {
   bb: BbPluginApi;
   store: RunStore;
   tracker: Tracker;
-  needsYou: (input: NeedsYouInput) => void | Promise<void>;
+  needsYou: (input: NeedsYouInput) => string | void | Promise<string | void>;
+  withdrawNeedsYou: (id: string) => void | Promise<void>;
   reserve: (key: string) => (() => void) | null;
   isReserved: (key: string) => boolean;
   root: string;

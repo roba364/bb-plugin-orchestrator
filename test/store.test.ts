@@ -221,3 +221,29 @@ test("only one pending spawn per run", () => {
   expect(store.bindSpawn("s1", "thr-9")).toBeNull();
   expect(store.createSpawn({ id: "s3", runId: run.id, role: "scout", managerThreadId: "thr-1" })).toBe(true);
 });
+
+test("orch_pr_ready is created empty after the migration and takes only candidate or notified", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 1).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  db.prepare(
+    `INSERT INTO orch_runs (id, task_key, chain, state, status, manager_thread_id,
+       worktree_env_id, project_id, profile_version, created_at)
+     VALUES ('run-old', 'OR-1', 'oneshot', 'watcher', 'active', 'thr-1', 'env-1', 'proj_x', 'sha', 1)`,
+  ).run();
+  migrateEngine(db);
+  migrateEngine(db);
+  const store = createRunStore(db);
+  expect(store.getRun("run-old")).toMatchObject({ id: "run-old", state: "watcher" });
+  expect(store.listReady()).toEqual([]);
+  store.setReadyCandidate("run-old", "head-1");
+  expect(store.getReady("run-old")).toMatchObject({ state: "candidate", head: "head-1", item_id: null });
+  store.setReadyNotified("run-old", "head-1", "inbx-1");
+  expect(store.getReady("run-old")).toMatchObject({ state: "notified", item_id: "inbx-1" });
+  expect(() => db.prepare("UPDATE orch_pr_ready SET state = 'other' WHERE run_id = 'run-old'").run()).toThrow();
+  store.deleteReady("run-old");
+  expect(store.getReady("run-old")).toBeUndefined();
+});

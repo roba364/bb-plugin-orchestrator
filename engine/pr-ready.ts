@@ -68,10 +68,22 @@ export function prReadiness(view: PrView, threads: ReviewThread[], watcherPendin
   return readings.some(([, reading]) => reading === "unknown") ? { verdict: "unknown" } : { verdict: "ready" };
 }
 
+function watcherPending(context: EngineContext, run: RunRow): boolean {
+  const last = context.store.listSteps(run.id).at(-1);
+  return last?.role === "watcher" && last.status === "reported";
+}
+
 async function retract(context: EngineContext, run: RunRow, row: ReadyRow, reason: string): Promise<void> {
   const { store } = context;
   store.deleteReady(run.id);
   if (row.state !== "notified") return;
+  if (row.item_id) {
+    try {
+      await context.withdrawNeedsYou(row.item_id);
+    } catch (error) {
+      store.recordEvent(run.id, "pr_ready_withdraw_failed", { reason: reasonOf(error), itemId: row.item_id });
+    }
+  }
   store.recordEvent(run.id, "pr_ready_retracted", { reason, head: row.head });
 }
 
@@ -106,6 +118,7 @@ async function notify(context: EngineContext, run: RunRow, head: string): Promis
       taskKey: run.task_key,
       threadId: run.manager_thread_id,
       projectId: run.project_id,
+      silent: true,
     });
     itemId = typeof id === "string" ? id : null;
   } catch (error) {
@@ -123,7 +136,7 @@ export async function syncReadiness(
   threads: ReviewThread[],
 ): Promise<void> {
   const { store } = context;
-  const readiness = prReadiness(view, threads, false);
+  const readiness = prReadiness(view, threads, watcherPending(context, run));
   const head = view.headRefOid;
   let row = store.getReady(run.id);
   if (row && row.head !== head) {

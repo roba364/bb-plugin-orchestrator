@@ -638,7 +638,7 @@ export default async function plugin(bb: BbPluginApi) {
   const tracker = await registerTracker(bb);
   const engine = registerEngine(bb, {
     tracker,
-    needsYou: (input) => {
+    needsYou: (input) =>
       insertItem({
         task: input.task,
         question: input.question,
@@ -652,8 +652,15 @@ export default async function plugin(bb: BbPluginApi) {
         reviewThreadId: null,
         reviewUrl: null,
         urgent: false,
-        notify: true,
-      });
+        notify: input.silent !== true,
+      }),
+    withdrawNeedsYou: (id) => {
+      db.prepare(
+        `UPDATE items
+           SET status = 'dismissed', notify = 0, resolved_at = ?
+         WHERE id = ? AND status = 'open'`,
+      ).run(Date.now(), id);
+      publish();
     },
   });
   const settings = bb.settings.define({

@@ -1,5 +1,6 @@
 import { findRunTask, type EngineContext } from "./context";
 import { closeResidentSteps } from "./finish";
+import { launchCiSnapshot } from "./retro/ci";
 import type { RunRow } from "./store/runs";
 
 function reasonOf(error: unknown): string {
@@ -41,5 +42,6 @@ export async function blockRun(
   } catch (error) {
     store.recordEvent(run.id, "needs_you_failed", { reason: reasonOf(error) });
   }
+  launchCiSnapshot(context, run);
   return true;
 }

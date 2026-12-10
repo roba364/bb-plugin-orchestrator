@@ -4,6 +4,8 @@ import { createReservations, type EngineContext, type Tracker } from "./context"
 import { registerEpicTools } from "./epic";
 import { registerEvents } from "./events";
 import { pluginRoot } from "./profiles/root";
+import { MARK_COMMAND, runMark } from "./retro/command";
+import { registerRetroTools } from "./retro/tools";
 import { reconcileRunningSteps, sweepAll } from "./reconcile";
 import { registerRpc } from "./rpc";
 import { backfillTaskIds } from "./store/identity";
@@ -35,14 +37,16 @@ export function registerEngine(
   const context: EngineContext = { bb, store: createRunStore(db, { onEvent: publishEvent(bb) }), tracker, needsYou, withdrawNeedsYou, root: pluginRoot(), ...createReservations() };
   registerTools(context);
   registerEpicTools(context);
+  registerRetroTools(context);
   registerRpc(context);
   registerEvents(context);
   bb.background.schedule("orch-sweep", "* * * * *", () => sweepAll(context));
   bb.background.service("orch-reconcile", { start: () => reconcileRunningSteps(context) });
   bb.background.service("orch-pr-watch", { start: createPrWatcher(context).start });
   return {
-    commands: [START_COMMAND],
+    commands: [START_COMMAND, MARK_COMMAND],
     start: (argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> =>
       runStart(context, argv, ctx),
+    mark: (argv: string[]): Promise<PluginCliResult> => runMark(context, argv),
   };
 }

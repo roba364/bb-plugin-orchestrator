@@ -124,6 +124,63 @@ export const ENGINE_MIGRATIONS: string[] = [
   "ALTER TABLE orch_runs ADD COLUMN fix_pushes INTEGER NOT NULL DEFAULT 0",
   "ALTER TABLE orch_runs ADD COLUMN pushed_head TEXT",
   "ALTER TABLE orch_runs ADD COLUMN pr_text_sha TEXT",
+  "ALTER TABLE orch_managers ADD COLUMN requested_at INTEGER",
+  `CREATE TABLE IF NOT EXISTS orch_ci_runs (
+     run_id TEXT NOT NULL,
+     database_id TEXT NOT NULL,
+     conclusion TEXT,
+     status TEXT NOT NULL,
+     head_sha TEXT,
+     workflow_name TEXT,
+     created_at TEXT,
+     updated_at TEXT,
+     PRIMARY KEY (run_id, database_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_ci_snapshots (
+     run_id TEXT PRIMARY KEY,
+     fetched_at INTEGER NOT NULL,
+     ok INTEGER NOT NULL,
+     error TEXT
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_retro_epic (
+     task_id TEXT PRIMARY KEY
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_retro_cards (
+     id TEXT PRIMARY KEY,
+     dedup_key TEXT NOT NULL,
+     task_id TEXT,
+     state TEXT NOT NULL CHECK (state IN ('creating', 'filed', 'closed')),
+     fields_json TEXT NOT NULL,
+     profile_version TEXT NOT NULL,
+     baseline_json TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS orch_retro_cards_one_open ON orch_retro_cards (dedup_key) WHERE state IN ('creating', 'filed')",
+  `CREATE TABLE IF NOT EXISTS orch_retro_cases (
+     card_id TEXT NOT NULL REFERENCES orch_retro_cards(id),
+     run_id TEXT NOT NULL,
+     step_id TEXT,
+     observation TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     PRIMARY KEY (card_id, run_id)
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_retro_runs (
+     run_id TEXT NOT NULL,
+     dedup_key TEXT NOT NULL,
+     outcome TEXT NOT NULL,
+     PRIMARY KEY (run_id, dedup_key)
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_retro_checks (
+     card_id TEXT NOT NULL REFERENCES orch_retro_cards(id),
+     outcome TEXT NOT NULL,
+     decision TEXT NOT NULL,
+     run_ids_json TEXT NOT NULL,
+     evidence TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   )`,
+  `CREATE TABLE IF NOT EXISTS orch_retro_threads (
+     thread_id TEXT PRIMARY KEY
+   )`,
 ];
 
 export function migrateEngine(db: EngineDb): void {

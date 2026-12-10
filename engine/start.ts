@@ -103,6 +103,7 @@ export async function runStart(
   argv: string[],
   ctx: PluginCliContext,
 ): Promise<PluginCliResult> {
+  const requestedAt = Date.now();
   const parsed = parseStartArgs(argv);
   if (!parsed) return refuse(USAGE);
   const profiles = profilesOf(context);
@@ -200,6 +201,7 @@ export async function runStart(
     checkoutEnvId: checkout.id,
     checkoutBaseSha: baseSha,
     checkoutBaseRef: baseRef,
+    requestedAt,
   });
   return {
     exitCode: 0,

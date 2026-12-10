@@ -1,6 +1,7 @@
 import { blockRun } from "./block";
 import { findRunTask, type EngineContext } from "./context";
 import { completeRun } from "./finish";
+import { launchCiSnapshot } from "./retro/ci";
 import { notifyManager } from "./notify";
 import { retireLeft, retireReady, syncReadiness } from "./pr-ready";
 import { feedbackMessage, newFeedback, readPr, readThreads, type PrView, type ReviewThread } from "./pr";
@@ -62,6 +63,7 @@ export function createPrWatcher(context: EngineContext) {
       store.recordEvent(run.id, "comment_failed", { reason: reasonOf(error) });
     }
     await notifyManager(context, run, `[orchestrator] ${run.task_key} · PR merged: ${run.pr_url}; the run is done`);
+    launchCiSnapshot(context, store.getRun(run.id) ?? run);
   }
 
   async function pollRun(run: RunRow): Promise<void> {

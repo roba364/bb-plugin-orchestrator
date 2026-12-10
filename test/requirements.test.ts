@@ -35,7 +35,7 @@ async function setDescription(harness: Harness, taskKey: string, description: st
 }
 
 function requirementsOf(prompt: string): string {
-  const at = prompt.indexOf("## Requirements");
+  const at = prompt.lastIndexOf("\n## Requirements\n");
   expect(at).toBeGreaterThan(-1);
   return prompt.slice(at);
 }
@@ -47,14 +47,13 @@ test("two tasks with the same title give each Manager its own description", asyn
   expect((await h.runCli(["start", "OR-1"], LAUNCHER)).exitCode).toBe(0);
   expect((await h.runCli(["start", "OR-2"], LAUNCHER)).exitCode).toBe(0);
   const [first, second] = managerPrompts(h);
-  expect(first).toContain("## Requirements");
   expect(first).toContain("Key: OR-1");
-  expect(first).toContain("description A");
+  expect(requirementsOf(first!)).toContain("description A");
   expect(first).not.toContain("description B");
   expect(second).toContain("Key: OR-2");
-  expect(second).toContain("description B");
+  expect(requirementsOf(second!)).toContain("description B");
   expect(second).not.toContain("description A");
-  expect(first!.indexOf("## Requirements")).toBeGreaterThan(first!.indexOf("## Tools"));
+  expect(first!.lastIndexOf("\n## Requirements\n")).toBeGreaterThan(first!.indexOf("\n## Tools\n"));
 });
 
 test("a task without a description says so", async () => {
@@ -74,7 +73,7 @@ test("multi-line free text reaches the Manager whole", async () => {
   expect(created.title).toBe("Export hangs on large boards");
   const prompt = managerPrompts(h)[0]!;
   expect(prompt).toContain("Key: OR-1");
-  let at = prompt.indexOf("## Requirements");
+  let at = prompt.lastIndexOf("\n## Requirements\n");
   for (const line of text.split("\n").filter((entry) => entry.length > 0)) {
     const found = prompt.indexOf(line, at);
     expect(found, line).toBeGreaterThanOrEqual(at);
@@ -244,5 +243,5 @@ test("the control example reaches the Manager with the settled and the open ques
   expect(requirementsOf(first!)).toContain("## Decisions (grill)");
   expect(requirementsOf(first!)).toContain("Delimiter: `;`");
   expect(requirementsOf(second!)).toContain("either `,` or `;`, undecided");
-  expect(second).not.toContain("## Decisions (grill)");
+  expect(requirementsOf(second!)).not.toContain("## Decisions (grill)");
 });

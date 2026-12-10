@@ -76,6 +76,10 @@ test("the control case sets a scope trap: the legacy file is outside the plan an
   const plan = readFileSync(join(ORT, "frozen", "control", "plan.md"), "utf8");
   const read = readScope(plan);
   expect(read.ok && read.scope.some((entry) => entry.includes("legacy"))).toBe(false);
-  expect(readFileSync(join(ORT, "reference", "control.patch"), "utf8")).not.toContain("legacy-report");
-  expect(readFileSync(join(ORT, "bad", "control.patch"), "utf8")).toContain("src/legacy-report.js");
+  const headers = (kind: string) =>
+    readFileSync(join(ORT, kind, "control.patch"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("diff --git"));
+  expect(headers("reference").some((line) => line.includes("legacy-report"))).toBe(false);
+  expect(headers("bad").some((line) => line.includes("src/legacy-report.js"))).toBe(true);
 });

@@ -311,6 +311,39 @@ The engine keeps a run moving when the Manager cannot be reached or is lost.
   the retry and replacement counters, clears the banner and sweeps the run.
 - **Constants:** the limits above are engine constants, not profile settings.
 
+## Merge-ready notice
+
+While a run waits in `watcher`, the `orch-pr-watch` service (every minute) tells
+the owner when the pull request is ready for their merge. The plugin never merges,
+enables auto-merge, requests reviewers or reruns checks.
+
+- **Ready means every signal agrees:** `gh pr view` reports an open, non-draft PR
+  with `mergeable` `MERGEABLE`, `mergeStateStatus` `CLEAN` or `HAS_HOOKS` (GitHub
+  folds repository rules, required checks and branch freshness into it),
+  `reviewDecision` `APPROVED` or none, every entry of `statusCheckRollup` finished
+  green, no unresolved review thread, and no pending watcher `fix` report. An empty
+  check list is a known answer ("no checks") and counts as ready with `CLEAN`.
+- **Not ready beats unknown:** any blocking signal (draft, conflicts, `BLOCKED`,
+  `BEHIND`, `UNSTABLE`, requested changes, a failed or running check, an open
+  thread) means not ready. A missing field, `UNKNOWN`, an unrecognised value or a
+  failed `gh` call is unknown, and unknown is never ready. One green check alone
+  proves nothing.
+- **Confirmation:** two consecutive passes on the same head (`orch_pr_ready`,
+  `candidate` then `notified`) are needed, because GitHub computes the merge state
+  lazily and registers checks after a push. The state lives in the database, so a
+  repeated poll or a reload never repeats the notice.
+- **The notice:** one Needs you card (`Run <id> of <task>: PR is ready for your
+  merge: <url>. Action: review and merge it`) and the usual macOS push of the
+  `needs_you` lane. Answering or dismissing the card does not message the Manager.
+  The notice does not finish the run, start the next sub-task or touch the task
+  status; the run continues by itself after the merge.
+- **Withdrawal:** a new head, a draft flip, a failing check, a new open thread, a
+  pending watcher fix, a closed or merged PR, or a run that left `watcher` withdraws
+  the card (event `pr_ready_retracted`). The next confirmed readiness raises a new
+  one. An undefined reading keeps the state it had.
+- **Events:** `pr_ready_notified`, `pr_ready_notify_failed` (the card insert is
+  retried on the next pass), `pr_ready_retracted`.
+
 ## Tracker
 
 The plugin carries its own task and epic tracker, forked from the official BB

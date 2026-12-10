@@ -14,7 +14,7 @@ export function insertRun(taskKey: string, profileVersion = "profile-v1"): strin
   runSeq += 1;
   return createRunStore(host!.bb.storage.database()).createRun({
     taskKey,
-    taskId: `task-${taskKey}-${runSeq}`,
+    taskId: `0${String(runSeq).padStart(25, "0")}`,
     chain: "oneshot",
     state: "worker",
     managerThreadId: "thr-m",
@@ -40,3 +40,7 @@ export const CARD = {
   controlExample: "run with a flaky gate that is green on the second attempt",
   nextComparable: "next oneshot run of a sub-100-line change",
 };
+
+export function mergeRun(runId: string, mergedAt: number): void {
+  createRunStore(host!.bb.storage.database()).setMergedAt(runId, mergedAt);
+}

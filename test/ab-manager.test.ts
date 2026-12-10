@@ -1,4 +1,5 @@
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ root: "" }));
@@ -10,6 +11,7 @@ import { makeStandRoot, ortEnvironment } from "./support/ab-stand";
 import {
   activate,
   getRun,
+  envDir,
   host,
   LAUNCHER,
   LAUNCHER_PROJECT,
@@ -125,4 +127,78 @@ test("the Manager checkout is created from the ab/base branch of the sandbox", a
   const calls = harness.inspection.sdk.callsTo("environments.experimental_create").map((call) => call[0] as { provider?: unknown });
   expect(calls).toHaveLength(1);
   expect(calls[0]!.provider).toEqual({ id: "git-worktree", inputs: { branch: { kind: "named", name: "ab/base" }, folders: [] } });
+});
+
+async function finishedManagerRun() {
+  const started = await startManager("claude-opus-5-5-medium");
+  const run = await tool(started.harness, "orch_start_run", { taskKey: started.taskKey, chain: "ab-manager", reason: "stand" }, started.ctx);
+  const { runId } = JSON.parse(run.text) as { runId: string };
+  createRunStore(host!.bb.storage.database()).finishRun(runId, "done");
+  return { ...started, runId };
+}
+
+function lastJson(text: string): Record<string, unknown> {
+  return JSON.parse(text.split("\n").filter((line) => line.startsWith("{")).at(-1)!) as Record<string, unknown>;
+}
+
+test("a worker that changed the task code does not make the Manager a writer", async () => {
+  const { harness, runId } = await finishedManagerRun();
+  writeFileSync(join(envDir, "src/duration.js"), "export const changed = 1;\n");
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  expect(lastJson(String(collected.stdout))).toMatchObject({ accepted: true });
+  const record = JSON.parse(readFileSync(String(collected.stdout).split("\n")[0]!, "utf8")) as { writes_violation: boolean };
+  expect(record.writes_violation).toBe(false);
+});
+
+const call = (seq: number, type: string, id: string, tool: string) => ({ seq, type, data: { item: { id, type: "toolCall", tool } } });
+const lifecycle = (seq: number, interactionId: string, status: string, providerRequestId = `req-${interactionId}`) => ({
+  seq,
+  type: "system/userQuestion/lifecycle",
+  data: { interactionId, providerRequestId, status, payload: { kind: "user_question", questions: [] } },
+});
+const noise = [
+  { seq: 1, type: "turn/started", data: { prompt: "Do not use AskUserQuestion; request_user_input is forbidden" } },
+  { seq: 2, type: "item/completed", data: { item: { id: "i1", type: "agentMessage", text: "the tool AskUserQuestion exists" } } },
+  call(3, "item/completed", "i2", "orch_start_run"),
+];
+
+async function interventionsFor(rows: unknown[]): Promise<number> {
+  const { harness, runId } = await finishedManagerRun();
+  harness.sdk.stub("threads.events.list", () => rows);
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  const record = JSON.parse(readFileSync(String(collected.stdout).split("\n")[0]!, "utf8")) as { intervention: boolean; quality: { details: string[] } };
+  const match = /(\d+) intervention/.exec(record.quality.details.join("\n"));
+  return record.intervention ? Number(match?.[1] ?? 1) : 0;
+}
+
+test("a word in the prompt, a message or an argument is not a question", async () => {
+  expect(await interventionsFor(noise)).toBe(0);
+});
+
+test("a log with only the host question lifecycle holds one question, however many states it has", async () => {
+  expect(await interventionsFor([...noise, lifecycle(4, "q1", "pending"), lifecycle(5, "q1", "resolved")])).toBe(1);
+});
+
+test("a log with only the question tool call holds one question", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), call(5, "item/completed", "t1", "AskUserQuestion")])).toBe(1);
+});
+
+test("the tool call and the lifecycle of one question count once when the request id is the call id", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), lifecycle(5, "q1", "pending", "t1"), lifecycle(6, "q1", "resolved", "t1")])).toBe(1);
+});
+
+test("when the two cannot be matched the larger of the unique counts is used", async () => {
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), lifecycle(5, "q1", "pending", "other")])).toBe(1);
+  expect(await interventionsFor([...noise, call(4, "item/started", "t1", "AskUserQuestion"), call(5, "item/started", "t2", "AskUserQuestion"), lifecycle(6, "q1", "pending", "other")])).toBe(2);
+});
+
+test("collecting a run again overwrites its record", async () => {
+  const { harness, runId } = await finishedManagerRun();
+  const first = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  const second = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(first.exitCode).toBe(0);
+  expect(second.exitCode, String(second.stderr)).toBe(0);
+  expect(String(second.stdout).split("\n")[0]).toBe(String(first.stdout).split("\n")[0]);
 });

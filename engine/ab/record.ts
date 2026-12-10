@@ -9,7 +9,7 @@ import { collectRunCost } from "./collect";
 import { loadStandConfig, resultPath } from "./config";
 import { readAllEvents } from "./events";
 import { evaluateRole, type Observation } from "./evaluate";
-import { gradeOfRun, GRADED_ROLES } from "./grade";
+import { gradeOfRun, gradesOfRun, GRADED_ROLES } from "./grade";
 import type { RunPayload } from "./start";
 import { resultRecord, type AbRole, type ResultRecord } from "./types";
 
@@ -67,6 +67,11 @@ export async function collectRecord(
       accepted = false;
       details.push(`the grader rubric score ${grade.payload.total?.toFixed(2)} is below the pass mark or a critical item failed`);
     }
+  }
+  const finished = graded ? gradesOfRun(context, runId).filter((entry) => entry.payload.status === "graded") : [];
+  if (finished.length > 1) {
+    const totals = finished.map((entry) => entry.payload.total ?? 0);
+    details.push(`${finished.length} grades (${totals.map((total) => total.toFixed(2)).join(", ")}), spread ${(Math.max(...totals) - Math.min(...totals)).toFixed(2)}; the first grade decides`);
   }
   const [bundle] = await loadBundles(context, [run]);
   const metrics = buildMetrics({ bundles: [bundle!], from: 0, to: Date.now() + 1, includeStand: true });

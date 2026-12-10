@@ -244,7 +244,7 @@ The stand picks the model of each role from measurements, not by assignment. Eve
 bb orchestrator ab prepare <sandbox-dir>                       # commit eval/ort/base on ab/base
 bb orchestrator ab run <role> <candidate> [--case <id>] [--repeat <n>] [--approved-extra]
 bb orchestrator ab collect <run id | retro id> [--observation <file>]
-bb orchestrator ab grade <run id>                              # planner and reviewer only
+bb orchestrator ab grade <run id> [--regrade]                  # planner and reviewer only; --regrade: another grade of a calibration run, the first decides
 bb orchestrator ab freeze                                      # commit eval/freeze.json; run once, before the control runs
 bb orchestrator ab report [--role <role>]                      # eval/results/<role>.md
 bb orchestrator ab select [--role <role>] [--apply]            # --apply writes provider/model/reasoning/service_tier and selection into profiles/<role>.yaml

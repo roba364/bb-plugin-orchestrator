@@ -25,7 +25,31 @@ export const MANAGER_DECISIONS = [
   "- There is no pull request: the run ends in `done` after the reviewer.",
 ].join("\n");
 
-const ASK_PATTERN = /askuserquestion|request_user_input|requestuserinput/i;
+const ASK_TOOL = /^(askuserquestion|ask_user_question|request_user_input|requestuserinput)$/i;
+
+function askedQuestions(rows: unknown[]): number {
+  const interactions = new Map<string, string>();
+  const calls = new Set<string>();
+  for (const row of rows) {
+    const record = row as { type?: unknown; data?: Record<string, unknown> };
+    const data = record.data ?? {};
+    if (record.type === "system/userQuestion/lifecycle") {
+      const payload = data.payload as { kind?: unknown } | undefined;
+      if (payload?.kind === "user_question" && typeof data.interactionId === "string") {
+        interactions.set(data.interactionId, String(data.providerRequestId ?? ""));
+      }
+    } else if (record.type === "item/started" || record.type === "item/completed") {
+      const item = data.item as { id?: unknown; type?: unknown; tool?: unknown } | undefined;
+      if (item?.type !== "toolCall") continue;
+      const name = String(item.tool ?? "").split(/[:/]/).at(-1) ?? "";
+      if (ASK_TOOL.test(name)) calls.add(String(item.id ?? `call-${calls.size}`));
+    }
+  }
+  const requests = new Set(interactions.values());
+  const matched = [...calls].filter((id) => requests.has(id)).length;
+  if (matched === 0) return Math.max(interactions.size, calls.size);
+  return interactions.size + calls.size - matched;
+}
 
 export type ManagerStart =
   | { ok: true; threadId: string; taskKey: string; abId: string }
@@ -165,15 +189,15 @@ export async function collectManagerRecord(
   const rejectedTransitions = events.filter((event) => event.kind === "transition_rejected").length;
   const log = await readAllEvents(bb, run.manager_thread_id);
   if (!log.ok) return { ok: false, error: log.error };
-  const questions = log.rows.filter((row) => ASK_PATTERN.test(JSON.stringify(row))).length;
+  const questions = askedQuestions(log.rows);
   const attention = events.filter((event) => event.kind === "attention_raised").length;
   const interventions = attention + questions;
   const evaluated = await evaluateRole({
     role: "manager",
     caseId: payload.case,
     ortDir: join(context.root, "eval/ort"),
-    worktree: run.worktree_path ?? "",
-    baseSha: run.base_sha,
+    worktree: "",
+    baseSha: null,
     taskKey: payload.task_key,
     writes: false,
     events: [],

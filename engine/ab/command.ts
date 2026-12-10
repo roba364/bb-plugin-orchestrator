@@ -22,7 +22,7 @@ export const AB_COMMAND = {
   name: "ab",
   summary: "The A/B stand for role models: prepare, freeze, run, collect, grade, report, select",
   usage:
-    "bb orchestrator ab <prepare <sandbox-dir> | freeze | run <role> <candidate> [--case <id>] [--repeat <n>] [--approved-extra] | collect <run id | retro id> [--observation <file>] | grade <run id> | report [--role <role>] | select [--role <role>] [--apply]>",
+    "bb orchestrator ab <prepare <sandbox-dir> | freeze | run <role> <candidate> [--case <id>] [--repeat <n>] [--approved-extra] | collect <run id | retro id> [--observation <file>] | grade <run id> [--regrade] | report [--role <role>] | select [--role <role>] [--apply]>",
 };
 
 export const MAX_EXTRA_PER_CANDIDATE = 1;
@@ -217,7 +217,7 @@ export async function runAb(context: EngineContext, argv: string[], ctx: PluginC
       const [runId] = positionals(rest, []);
       if (!runId) return refuse(`usage: ${AB_COMMAND.usage}`);
       if (!ctx.projectId) return refuse("run this command from a bb project thread: the grader starts in the same project");
-      const started = await startGrade(context, { runId, projectId: ctx.projectId, parentThreadId: ctx.threadId });
+      const started = await startGrade(context, { runId, projectId: ctx.projectId, parentThreadId: ctx.threadId, regrade: rest.includes("--regrade") });
       return started.ok ? { exitCode: 0, stdout: `@thread:${started.threadId}\n${JSON.stringify({ gradeId: started.gradeId, threadId: started.threadId })}\n` } : refuse(started.error);
     }
     case "report":

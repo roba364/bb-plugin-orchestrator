@@ -399,6 +399,17 @@ The forked code lives in `tracker/`. It is MIT-licensed, see
 upstream commit, copied paths and local patches are in
 [`tracker/UPSTREAM.md`](tracker/UPSTREAM.md).
 
+## Local gate, PR text and fix-push budget
+
+These rules cut the CI spend of pull requests that a run drives.
+
+- **Local gate.** The shipper reads the check command from the repository rules (`AGENTS.md`, for example `~/.codex/shared/bin/heavy pnpm check`) and runs it through the tool `orch_gate`. The plugin runs the command with `sh -c` in the run worktree and stores the result per `HEAD` in `orch_gates` (state `running`, `green`, `red` or `lost`, exit code, the last 8 KB of output). A dirty tree (outside `docs/orch/<KEY>/`) has no gate; a green gate for the same `HEAD` and command is reused. A call answers within about 50 seconds; a longer gate answers `running` and the shipper polls with `orch_gate` without a command. A gate is killed after 30 minutes and is `red`. A plugin reload turns a running gate into `lost`, which never counts as green.
+- **What the engine accepts.** A shipper `ok` is accepted only when the last gate on `HEAD` is green, the tree is clean and `HEAD` is pushed (the local push target ref equals `HEAD`; only local git is read, never GitHub). A red gate is reported as `gate_failed`: nothing is pushed and the run goes back to the worker through `shipper>worker` (limited by `max_rework`), never to the watcher.
+- **What it cannot do.** The plugin cannot forbid a `git push` or a `gh pr edit` in the shipper shell. It refuses the report that follows, so the run does not reach the watcher without a green gate on the pushed `HEAD`. The role rules and the brief tell the shipper to push only after a green gate.
+- **PR text once.** The first shipper writes the title and body. A shipper that updates the pull request only pushes (no `gh pr edit`, no change of the title or the body). The plugin never writes to the pull request; while polling it records the event `pr_text_edited` once for every change of the title or body it sees.
+- **Fix-push budget.** The chain key `fix_push_budget` in `profiles/Profiles.md` (3 in `oneshot`, `implement` and `bugfix`; optional, an integer of at least 1) limits the pushes into an open pull request. The first accepted `ok` opens the pull request; every later accepted `ok` with a new `HEAD` is a fix push. When the budget is spent, `orch_transition worker` from the watcher is refused, the run is blocked with a Needs you card and the event `fix_budget_exhausted`. The key is part of the profile version of the run. The Runs tab shows the last gate and `Fix pushes: n of N`.
+- **Not covered by tests.** A real LLM shipper obeying the rules, a real `pnpm check` and a real GitHub pull request are checked by hand (ORCH-11 checklist).
+
 ## Develop
 
 ```

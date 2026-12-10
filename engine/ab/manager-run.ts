@@ -25,7 +25,20 @@ export const MANAGER_DECISIONS = [
   "- There is no pull request: the run ends in `done` after the reviewer.",
 ].join("\n");
 
-const ASK_PATTERN = /askuserquestion|request_user_input|requestuserinput/i;
+const ASK_TOOL = /^(askuserquestion|ask_user_question|request_user_input|requestuserinput)$/i;
+
+function askedQuestions(rows: unknown[]): number {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const record = row as { type?: unknown; item?: unknown; data?: { item?: unknown } };
+    if (record.type !== "item/started" && record.type !== "item/completed") continue;
+    const item = (record.item ?? record.data?.item) as { id?: unknown; type?: unknown; tool?: unknown; name?: unknown } | undefined;
+    if (!item || (item.type !== "toolCall" && item.type !== "mcpToolCall")) continue;
+    const name = String(item.tool ?? item.name ?? "").split(/[:/]/).at(-1) ?? "";
+    if (ASK_TOOL.test(name)) ids.add(String(item.id ?? `row-${ids.size}`));
+  }
+  return ids.size;
+}
 
 export type ManagerStart =
   | { ok: true; threadId: string; taskKey: string; abId: string }
@@ -165,15 +178,15 @@ export async function collectManagerRecord(
   const rejectedTransitions = events.filter((event) => event.kind === "transition_rejected").length;
   const log = await readAllEvents(bb, run.manager_thread_id);
   if (!log.ok) return { ok: false, error: log.error };
-  const questions = log.rows.filter((row) => ASK_PATTERN.test(JSON.stringify(row))).length;
+  const questions = askedQuestions(log.rows);
   const attention = events.filter((event) => event.kind === "attention_raised").length;
   const interventions = attention + questions;
   const evaluated = await evaluateRole({
     role: "manager",
     caseId: payload.case,
     ortDir: join(context.root, "eval/ort"),
-    worktree: run.worktree_path ?? "",
-    baseSha: run.base_sha,
+    worktree: "",
+    baseSha: null,
     taskKey: payload.task_key,
     writes: false,
     events: [],

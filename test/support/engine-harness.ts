@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, vi } from "vitest";
 import { loadProfiles } from "../../engine/profiles/load";
 import plugin from "../../server";
 import { disposeFakeGh, fakeGh, installFakeGh, PR_URL } from "./fake-gh";
+import { createOrigin, type Origin } from "./origin";
 
 export { PR_URL };
 export const gh = new Proxy({} as ReturnType<typeof fakeGh>, {
@@ -24,6 +25,7 @@ export const TASK_DESCRIPTION = "Export hangs on large boards";
 export let host: ReturnType<typeof createFakePluginHost> | undefined;
 export let envDir = "";
 export let managerDir = "";
+export let origin: Origin | undefined;
 
 export type Harness = NonNullable<typeof host>["harness"];
 
@@ -148,6 +150,8 @@ export async function activate(): Promise<Harness> {
   managerDir = mkdtempSync(join(tmpdir(), "orch-manager-"));
   initRepo(envDir, git);
   initRepo(managerDir, managerGit);
+  origin?.dispose();
+  origin = createOrigin(envDir);
   host = createFakePluginHost({
     pluginId: "orchestrator",
     agentSkillIds: ["orchestrator"],
@@ -169,6 +173,8 @@ export function useEngineHarness(): void {
     await host?.harness.lifecycle.dispose();
     host = undefined;
     disposeFakeGh();
+    origin?.dispose();
+    origin = undefined;
     if (envDir) rmSync(envDir, { recursive: true, force: true });
     if (managerDir) rmSync(managerDir, { recursive: true, force: true });
   });
@@ -256,6 +262,40 @@ export async function spawnRole(harness: Harness, runId: string, role: string): 
   return JSON.parse(spawned.text).threadId as string;
 }
 
+export const GREEN_GATE = "true";
+
+export type GateAnswer = {
+  state: "running" | "green" | "red" | "lost";
+  gateId: string;
+  head: string;
+  exitCode: number | null;
+  tail: string;
+  reused?: boolean;
+};
+
+export async function gateTool(harness: Harness, threadId: string, command?: string) {
+  const result = await tool(harness, "orch_gate", command === undefined ? {} : { command }, roleCtx(threadId)).catch(
+    (error: Error) => ({ text: error.message, isError: true }),
+  );
+  return { ...result, gate: result.isError ? null : (JSON.parse(result.text) as GateAnswer) };
+}
+
+export async function ship(
+  harness: Harness,
+  threadId: string,
+  options: { command?: string; push?: boolean } = {},
+): Promise<{ gate: GateAnswer | null; head: string }> {
+  let answered = await gateTool(harness, threadId, options.command ?? GREEN_GATE);
+  for (let attempt = 0; answered.gate?.state === "running" && attempt < 200; attempt += 1) {
+    await tick();
+    answered = await gateTool(harness, threadId);
+  }
+  if (options.push !== false && (answered.gate === null || answered.gate.state === "green" || options.push === true)) {
+    git("push", "-q", "origin", "HEAD");
+  }
+  return { gate: answered.gate, head: git("rev-parse", "HEAD").trim() };
+}
+
 export async function reportRole(
   harness: Harness,
   threadId: string,
@@ -266,7 +306,9 @@ export async function reportRole(
     ...(role === "shipper" ? { pr_url: PR_URL } : {}),
   },
   taskKey = "OR-1",
+  options: { prepared?: boolean } = {},
 ) {
+  if (role === "shipper" && verdict.status === "ok" && options.prepared !== false) await ship(harness, threadId);
   writeArtifact(role, undefined, taskKey);
   return tool(harness, "orch_report", { verdict }, roleCtx(threadId));
 }
@@ -296,6 +338,7 @@ export async function driveToWorker(harness: Harness, runId: string, plan = plan
     const current = states[index]!;
     const threadId = await spawnRole(harness, runId, current);
     const written = current === "planner" ? plan : undefined;
+    if (current === "shipper") await ship(harness, threadId);
     writeArtifact(current, written);
     const result = await tool(
       harness,

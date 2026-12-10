@@ -136,3 +136,9 @@ test("only the planner and the reviewer are graded", async () => {
   expect(graded.exitCode).toBe(1);
   expect(String(graded.stderr)).toContain("only planner and reviewer");
 });
+
+test("the grader gets its tool from the thread metadata, before the grader row is written", async () => {
+  const { harness } = await gradedPlanner();
+  expect((await agentConfig(harness, { role: "ab-grader", gradeId: "g-1" }, "thr-not-recorded")).tools).toEqual(["orch_ab_grade"]);
+  expect((await agentConfig(harness, { role: "ab-grader" }, "thr-not-recorded")).tools).toEqual([]);
+});

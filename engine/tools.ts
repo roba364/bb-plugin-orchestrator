@@ -164,7 +164,7 @@ export function registerTools(context: EngineContext): void {
       return { tools: retro ? retroToolsOf(retro.tools) : [], skills: retro?.skills ?? [] };
     }
     if (role === "ab-grader") {
-      return { tools: store.abByRef("grader", config.thread.id) ? ["orch_ab_grade"] : [], skills: [] };
+      return { tools: typeof config.pluginMetadata.gradeId === "string" ? ["orch_ab_grade"] : [], skills: [] };
     }
     if (typeof role === "string") {
       const runId = config.pluginMetadata.runId;

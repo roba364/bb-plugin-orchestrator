@@ -60,3 +60,35 @@ test("a run costs the sum over its threads at their own prices, unknown if any i
   expect(unknown.cost).toEqual({ usd: null, source: "unknown" });
   await host.harness.lifecycle.dispose();
 });
+
+test("the shipped price table bills cached tokens at their own rate and `gpt-6-luna@fast` stays unknown", async () => {
+  const { parse } = await import("yaml");
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { pricesFile } = await import("../engine/ab/types");
+  const prices = pricesFile.parse(parse(readFileSync(resolve("eval/prices.yaml"), "utf8"))).prices;
+  const usage = { input_tokens: 1_000_000, output_tokens: 0, cached_input_tokens: 1_000_000 };
+  expect(costOf(usage, "claude-opus-5-5", null, prices)).toEqual({ usd: 4.2, source: "price_table" });
+  expect(costOf(usage, "gpt-6-luna", null, prices)).toEqual({ usd: 0.11, source: "price_table" });
+  expect(costOf(usage, "gpt-6-luna", "fast", prices)).toEqual({ usd: null, source: "unknown" });
+});
+
+test("the real eval/results is not copied into a stand root", async () => {
+  const { mkdirSync, writeFileSync, existsSync, rmSync } = await import("node:fs");
+  const { join, resolve } = await import("node:path");
+  const { makeStandRoot } = await import("./support/ab-stand");
+  const dir = resolve("eval/results/__isolation__");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "x.json"), "{}\n");
+  try {
+    const root = makeStandRoot();
+    try {
+      expect(existsSync(join(root, "eval/results"))).toBe(false);
+      expect(existsSync(join(root, "eval/candidates.yaml"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

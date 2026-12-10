@@ -258,3 +258,30 @@ test("a lost gate fails closed", async () => {
   expect((await reportRole(harness, shipper, "shipper", OK, "OR-1", { prepared: false })).isError).toBe(false);
   expect(runId).toBeTruthy();
 });
+
+test("the fourth gate_failed return to the worker blocks the run by max_rework", async () => {
+  const harness = await activate();
+  const { runId, shipper } = await atShipper(harness);
+  let current = shipper;
+  const failGate = async () => {
+    await ship(harness, current, { command: RED });
+    const reported = await reportRole(harness, current, "shipper", { status: "gate_failed", summary: "red" }, "OR-1", {
+      prepared: false,
+    });
+    expect(reported.isError).toBe(false);
+  };
+  await failGate();
+  for (let round = 1; round <= 3; round += 1) {
+    const moved = await transition(harness, runId, "worker", `round ${round}`);
+    expect(JSON.parse(moved.text)).toMatchObject({ loop: "shipper>worker", count: round });
+    const worker = await spawnRole(harness, runId, "worker");
+    expect((await reportRole(harness, worker, "worker")).isError).toBe(false);
+    expect((await transition(harness, runId, "shipper")).isError).toBe(false);
+    current = await spawnRole(harness, runId, "shipper");
+    await failGate();
+  }
+  const blocked = await transition(harness, runId, "worker", "again");
+  expect(blocked.isError).toBe(true);
+  expect(blocked.text).toContain("passed 3 reworks");
+  expect((await getRun(harness, runId)).status).toBe("blocked");
+});

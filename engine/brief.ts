@@ -3,6 +3,7 @@ import type { RoleDef } from "./profiles/schema";
 export type BriefInput = {
   role: RoleDef;
   task: { key: string; title: string; description: string };
+  epic?: { key: string; title: string; description: string | null } | null;
   worktree: { path: string; branch: string | null };
   artifactPath: string;
   earlier?: { role: string; attempt: number; status: string; artifactPath: string | null; summary: string | null }[];
@@ -14,7 +15,7 @@ function fieldLine(name: string, field: { type: string; required: boolean }): st
   return `- \`${name}\`: ${field.type}${field.required ? " (required)" : " (optional)"}`;
 }
 
-export function buildBrief({ role, task, worktree, artifactPath, earlier = [], rollback = null, prUrl = null }: BriefInput): string {
+export function buildBrief({ role, task, epic = null, worktree, artifactPath, earlier = [], rollback = null, prUrl = null }: BriefInput): string {
   const spec = role.verdictSpec;
   const finish = spec
     ? [
@@ -43,6 +44,7 @@ export function buildBrief({ role, task, worktree, artifactPath, earlier = [], r
     "",
     task.description,
     "",
+    ...(epic ? ["## Epic", `Key: ${epic.key}`, `Title: ${epic.title}`, "", epic.description ?? "", ""] : []),
     "## Worktree",
     `Path: ${worktree.path}`,
     `Branch: ${worktree.branch ?? "unknown"}`,

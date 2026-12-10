@@ -16,13 +16,14 @@ export const gh = new Proxy({} as ReturnType<typeof fakeGh>, {
 
 export const LINKED_PROJECT = "proj_linked";
 export const LAUNCHER_PROJECT = "proj_launcher";
-export const BRANCH = "bb/orch-or-1-env-1";
+export const BRANCH = "bb/orch/OR-1";
 export const MANAGER_CTX = { threadId: "thr-1", projectId: LAUNCHER_PROJECT };
 export const TASK_TITLE = "Why does export hang";
 export const TASK_DESCRIPTION = "Export hangs on large boards";
 
 export let host: ReturnType<typeof createFakePluginHost> | undefined;
 export let envDir = "";
+export let managerDir = "";
 
 export type Harness = NonNullable<typeof host>["harness"];
 
@@ -42,12 +43,27 @@ export function profiles() {
 }
 
 export function stubSdk(harness: Harness, firstThread = 1): void {
-  const environment = { id: "env-1", path: envDir, branchName: BRANCH, hostId: "host-1", status: "ready" };
+  const byId = new Map<string, ReturnType<typeof envFor>>();
+  const envFor = (name: string) => ({
+    id: `env-${name}`,
+    path: name.startsWith("orch-manager/") ? managerDir : envDir,
+    branchName: `bb/${name}`,
+    hostId: "host-1",
+    status: "ready",
+  });
   let spawned = firstThread - 1;
   harness.sdk.stub("threads.spawn", () => ({ id: `thr-${++spawned}` }));
   harness.sdk.stub("threads.send", () => ({}));
-  harness.sdk.stub("environments.experimental_create", () => environment);
-  harness.sdk.stub("environments.get", () => environment);
+  harness.sdk.stub("environments.experimental_create", ({ name }: { name: string }) => {
+    const created = envFor(name);
+    byId.set(created.id, created);
+    return created;
+  });
+  harness.sdk.stub("environments.get", ({ environmentId }: { environmentId: string }) => {
+    const known = byId.get(environmentId);
+    if (!known) throw new Error(`unknown environment ${environmentId}`);
+    return known;
+  });
   harness.sdk.stub("environments.delete", () => ({ ok: true }));
   harness.sdk.stub("files.read", ({ path }: { path: string }) => {
     const content = readFileSync(path, "utf8");
@@ -55,12 +71,35 @@ export function stubSdk(harness: Harness, firstThread = 1): void {
   });
 }
 
+export function stubRunEnvironment(harness: Harness, run: () => unknown): void {
+  harness.sdk.stub("environments.get", ({ environmentId }: { environmentId: string }) =>
+    environmentId.startsWith("env-orch-manager/")
+      ? { id: environmentId, path: managerDir, branchName: `bb/${environmentId.slice(4)}`, hostId: "host-1", status: "ready" }
+      : run(),
+  );
+}
+
+export function runCreates(harness: Harness): { name: string }[] {
+  return harness.inspection.sdk
+    .callsTo("environments.experimental_create")
+    .map((call) => call[0] as { name: string })
+    .filter((input) => input.name.startsWith("orch/"));
+}
+
 export function adopt(next: NonNullable<typeof host>): void {
   host = next;
 }
 
+function gitIn(dir: string, args: string[]): string {
+  return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+}
+
 export function git(...args: string[]): string {
-  return execFileSync("git", ["-C", envDir, ...args], { encoding: "utf8" });
+  return gitIn(envDir, args);
+}
+
+export function managerGit(...args: string[]): string {
+  return gitIn(managerDir, args);
 }
 
 export function planWith(scope: string[]): string {
@@ -82,29 +121,31 @@ export function planWith(scope: string[]): string {
   ].join("\n");
 }
 
-function initRepo(): void {
-  git("init", "-q", "-b", "main");
-  git("config", "user.name", "Test");
-  git("config", "user.email", "test@example.com");
-  git("config", "commit.gpgsign", "false");
+function initRepo(dir: string, run: (...args: string[]) => string): void {
+  run("init", "-q", "-b", "main");
+  run("config", "user.name", "Test");
+  run("config", "user.email", "test@example.com");
+  run("config", "commit.gpgsign", "false");
   for (const [file, content] of [
     ["src/index.ts", "export const a = 1;\n"],
     ["src/util.ts", "export const b = 2;\n"],
     ["lib/other.ts", "export const c = 3;\n"],
     ["docs/notes.md", "# Notes\n"],
   ] as const) {
-    mkdirSync(dirname(join(envDir, file)), { recursive: true });
-    writeFileSync(join(envDir, file), content);
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), content);
   }
-  git("add", "-A");
-  git("commit", "-q", "-m", "initial");
+  run("add", "-A");
+  run("commit", "-q", "-m", "initial");
 }
 
 export async function activate(): Promise<Harness> {
   envDir = mkdtempSync(join(tmpdir(), "orch-env-"));
   disposeFakeGh();
   installFakeGh();
-  initRepo();
+  managerDir = mkdtempSync(join(tmpdir(), "orch-manager-"));
+  initRepo(envDir, git);
+  initRepo(managerDir, managerGit);
   host = createFakePluginHost({
     pluginId: "orchestrator",
     agentSkillIds: ["orchestrator"],
@@ -127,6 +168,7 @@ export function useEngineHarness(): void {
     host = undefined;
     disposeFakeGh();
     if (envDir) rmSync(envDir, { recursive: true, force: true });
+    if (managerDir) rmSync(managerDir, { recursive: true, force: true });
   });
 }
 
@@ -141,6 +183,16 @@ export async function seedTask(harness: Harness, link: string | null = LINKED_PR
     expect(await harness.runCli(argv)).toMatchObject({ exitCode: 0 });
   }
 }
+
+export async function seedProject(harness: Harness, prefix: string, link: string | null) {
+  const created = await harness.runCli([
+    "task", "project", "create", "--name", `Project ${prefix}`, "--prefix", prefix,
+    ...(link ? ["--link-bb-project", link] : []),
+  ]);
+  expect(created).toMatchObject({ exitCode: 0 });
+}
+
+export const LAUNCHER = { threadId: "launcher", projectId: LAUNCHER_PROJECT };
 
 export async function launch(harness: Harness, argv: string[] = ["start", "OR-1"]) {
   await seedTask(harness);
@@ -160,7 +212,7 @@ export async function tool(harness: Harness, name: string, input: unknown, ctx =
 
 export async function startRun(harness: Harness, chain = "research") {
   await launch(harness);
-  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain });
+  const started = await tool(harness, "orch_start_run", { taskKey: "OR-1", chain, reason: "test" });
   expect(started.isError).toBe(false);
   return JSON.parse(started.text) as { runId: string };
 }
@@ -174,10 +226,14 @@ export async function task(harness: Harness) {
   return task as { id: string; status: string };
 }
 
-export async function comments(harness: Harness): Promise<string[]> {
-  const { id } = await task(harness);
-  const result = (await harness.callRpc("listComments", { taskId: id })) as any;
+export async function allComments(harness: Harness, taskKey = "OR-1"): Promise<string[]> {
+  const { task: found } = (await harness.callRpc("getTaskByKey", { taskKey })) as any;
+  const result = (await harness.callRpc("listComments", { taskId: found.id })) as any;
   return result.comments.map((comment: { body: string }) => comment.body);
+}
+
+export async function comments(harness: Harness): Promise<string[]> {
+  return (await allComments(harness)).filter((body) => !body.startsWith("**manager · triage"));
 }
 
 export function writeArtifact(
@@ -217,14 +273,14 @@ export async function transition(harness: Harness, runId: string, to: string, re
   return tool(harness, "orch_transition", { runId, to, ...(reason ? { reason } : {}) });
 }
 
-export async function driveTo(harness: Harness, runId: string, role: string) {
+export async function driveTo(harness: Harness, runId: string, role: string, taskKey = "OR-1") {
   const run = await getRun(harness, runId);
   const states: string[] = profiles().chains.get(run.chain)!.states;
   let index = states.indexOf(run.state);
   while (states[index] !== role) {
     const current = states[index]!;
     const threadId = await spawnRole(harness, runId, current);
-    expect((await reportRole(harness, threadId, current)).isError).toBe(false);
+    expect((await reportRole(harness, threadId, current, undefined, taskKey)).isError).toBe(false);
     index += 1;
     expect((await transition(harness, runId, states[index]!)).isError).toBe(false);
   }
@@ -281,4 +337,52 @@ export async function toolNames(harness: Harness, pluginMetadata: Record<string,
   } as any;
   const resolved = await harness.resolveAgentConfiguration({ ...base, pluginMetadata });
   return resolved.tools.map((entry) => entry.name).sort();
+}
+
+export async function taskByKey(harness: Harness, taskKey: string) {
+  const { task: found } = (await harness.callRpc("getTaskByKey", { taskKey })) as any;
+  return found as { id: string; key: string; title: string; description: string | null; status: string; parentTaskId: string | null };
+}
+
+export async function setStatus(harness: Harness, taskKey: string, status: string) {
+  const found = await taskByKey(harness, taskKey);
+  const result = (await harness.callRpc("updateTask", { taskId: found.id, status })) as any;
+  expect(result.ok).toBe(true);
+}
+
+async function createTaskRpc(harness: Harness, projectId: string, title: string, parentTaskId: string | null) {
+  const created = (await harness.callRpc("createTask", { projectId, title, description: `${title} body`, parentTaskId })) as any;
+  expect(created.ok).toBe(true);
+  return created.task as { id: string; key: string };
+}
+
+export async function seedEpic(
+  harness: Harness,
+  options: { children: number; closed?: Record<string, string>; link?: string | null; prefix?: string } = { children: 2 },
+) {
+  const prefix = options.prefix ?? "OR";
+  const existing = ((await harness.callRpc("listProjects", {})) as any).projects as { id: string; prefix: string }[];
+  if (!existing.some((project) => project.prefix === prefix)) {
+    await seedProject(harness, prefix, options.link === undefined ? LINKED_PROJECT : options.link);
+  }
+  const project = (((await harness.callRpc("listProjects", {})) as any).projects as { id: string; prefix: string }[]).find(
+    (entry) => entry.prefix === prefix,
+  )!;
+  const epic = await createTaskRpc(harness, project.id, `${prefix} epic`, null);
+  const children: string[] = [];
+  for (let index = 0; index < options.children; index += 1) {
+    const child = await createTaskRpc(harness, project.id, `${prefix} sub-task ${index + 1}`, epic.id);
+    children.push(child.key);
+  }
+  for (const [key, status] of Object.entries(options.closed ?? {})) await setStatus(harness, key, status);
+  return { epic: epic.key, children };
+}
+
+export async function finishResearch(harness: Harness, runId: string, taskKey: string, ctx = MANAGER_CTX) {
+  const spawned = await tool(harness, "orch_spawn_role", { runId, role: "scout" }, ctx);
+  expect(spawned.isError).toBe(false);
+  const threadId = JSON.parse(spawned.text).threadId as string;
+  const reported = await reportRole(harness, threadId, "scout", undefined, taskKey);
+  expect(reported.isError).toBe(false);
+  return tool(harness, "orch_finish", { runId, status: "done" }, ctx);
 }

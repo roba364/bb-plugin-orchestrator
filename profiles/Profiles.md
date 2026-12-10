@@ -88,6 +88,17 @@ scout, planner, worker, reviewer, shipper, watcher. The reviewer sends the worke
 
 Same states and transitions as implement, kept as its own chain so bug fixes can diverge later.
 
+## Manager
+
+Input: `bb orchestrator start [--chain <id>] <TASK-KEY | EPIC-KEY | text>`. A key must exist in the tracker; free text creates a task (title is the first line, at most 80 characters, the whole text as description, status `backlog`) in the tracker project linked to the bb project of the launching thread; none or several linked projects refuse the start. An epic is a task that has sub-tasks; the mode is stored with the Manager.
+
+- Own checkout: the Manager runs in its own worktree `orch-manager/<KEY>` (hold `user`, never removed automatically), created before the Manager thread starts. Run worktrees `orch/<KEY>` stay separate.
+- Triage: without `--chain` the Manager chooses the chain; `orch_start_run` needs a non-empty `reason`, which is written to the `run_started` event and to a task comment `manager · triage · <chain>`. With `--chain` the chain is fixed for the task and every sub-task and `orch_start_run` refuses another one.
+- Grill: before a large task or a large sub-task the Manager asks the user with `matt-grilling` and `AskUserQuestion`, then calls `orch_record_decisions`, which appends `## Decisions (grill)` to the task description and comments. The brief of a sub-task has the decisions in `## Task` and a `## Epic` section with the epic.
+- Epic: `orch_next_task` returns the first sub-task that is not closed (`done`, `in_review`, `canceled`), ordered by task number, with `activeRunId`. `orch_start_run` in epic mode accepts only that sub-task, refuses the epic itself and refuses while an earlier run of the Manager is active. A sub-task closes through `orch_finish done` (`research`) or the merge (chains with a watcher). A blocked run leaves its sub-task `backlog`, so the epic stops there and starting it again repeats that sub-task.
+- Checkout control: at the start of every Manager tool call the plugin checks the Manager checkout. A change (`git status --porcelain` not empty, so edited, staged, deleted, renamed or untracked files; or `HEAD` or the branch differing from the start) records `manager_checkout_dirty`, blocks the active run (cause `manager`) and raises a Needs you card; without an active run the call is refused and one card is raised per distinct set of changes. If the check cannot run (no environment, no path, git error, an old Manager row without a checkout) the call is refused with `manager_check_failed`; the run stays active and the next call checks again. Ignored files, and changes made and reverted between two calls, are invisible.
+- `--chain` is the manual override of triage; triage and the grill are decisions of the model, not of the plugin.
+
 ## Scope guard
 
 When a role with `writes: true` (only the worker) reports `ok`, the plugin checks the worktree against the `scope` of `plan.md` before the report is accepted. `plan_invalid` and every other status skip the check.

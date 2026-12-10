@@ -27,7 +27,7 @@ test("runs created before the worktree columns stay readable after migration", (
 test("old orch_runs rows stay readable after the scope migration", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
-  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 2).forEach((statement, index) => {
+  ENGINE_MIGRATIONS.slice(0, 9).forEach((statement, index) => {
     db.exec(statement);
     db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
   });
@@ -60,7 +60,7 @@ test("old orch_runs rows stay readable after the scope migration", () => {
 test("old orch_runs rows stay readable after the PR migration", () => {
   const db = new Database(":memory:");
   db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
-  ENGINE_MIGRATIONS.slice(0, ENGINE_MIGRATIONS.length - 1).forEach((statement, index) => {
+  ENGINE_MIGRATIONS.slice(0, 10).forEach((statement, index) => {
     db.exec(statement);
     db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
   });
@@ -105,4 +105,25 @@ test("orch_pr_feedback is created and keys are delivered once and released with 
   expect(store.deliveredKeys(run.id).size).toBe(2);
   store.releaseFeedback("step-1");
   expect(store.deliveredKeys(run.id).size).toBe(0);
+});
+
+test("old orch_managers rows stay readable after the epic migration", () => {
+  const db = new Database(":memory:");
+  db.exec("CREATE TABLE orch_schema_version (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  ENGINE_MIGRATIONS.slice(0, 11).forEach((statement, index) => {
+    db.exec(statement);
+    db.prepare("INSERT INTO orch_schema_version (version, applied_at) VALUES (?, ?)").run(index + 1, "then");
+  });
+  db.prepare("INSERT INTO orch_managers (thread_id, project_id, task_key, created_at) VALUES ('thr-old', 'proj_x', 'OR-1', 1)").run();
+  migrateEngine(db);
+  migrateEngine(db);
+  expect(createRunStore(db).getManager("thr-old")).toMatchObject({
+    task_key: "OR-1",
+    epic: 0,
+    fixed_chain: null,
+    checkout_env_id: null,
+    checkout_base_sha: null,
+    dirty_sig: null,
+    checkout_base_ref: null,
+  });
 });

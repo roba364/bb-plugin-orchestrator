@@ -82,7 +82,7 @@ async function endToEnd(harness: Harness, chain: string, roles: string[]) {
       providerId: role.providerId,
       model: role.model,
       reasoningLevel: role.reasoningLevel,
-      environment: { type: "reuse", environmentId: "env-1" },
+      environment: { type: "reuse", environmentId: "env-orch/OR-1" },
     });
   }
   expect((await comments(harness)).filter((body) => body.includes("attempt 1"))).toHaveLength(roles.length - 1);

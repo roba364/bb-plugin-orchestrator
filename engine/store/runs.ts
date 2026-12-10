@@ -9,6 +9,12 @@ export type ManagerRow = {
   thread_id: string;
   project_id: string;
   task_key: string;
+  epic: number;
+  fixed_chain: string | null;
+  checkout_env_id: string | null;
+  checkout_base_sha: string | null;
+  dirty_sig: string | null;
+  checkout_base_ref: string | null;
   created_at: number;
 };
 
@@ -71,10 +77,37 @@ export type NewRun = {
 };
 
 export function createRunStore(db: EngineDb) {
-  function createManager(threadId: string, projectId: string, taskKey: string): void {
+  function createManager(
+    threadId: string,
+    projectId: string,
+    taskKey: string,
+    options: {
+      epic: boolean;
+      fixedChain: string | null;
+      checkoutEnvId?: string | null;
+      checkoutBaseSha?: string | null;
+      checkoutBaseRef?: string | null;
+    } = { epic: false, fixedChain: null },
+  ): void {
     db.prepare(
-      "INSERT OR REPLACE INTO orch_managers (thread_id, project_id, task_key, created_at) VALUES (?, ?, ?, ?)",
-    ).run(threadId, projectId, taskKey, Date.now());
+      `INSERT OR REPLACE INTO orch_managers
+         (thread_id, project_id, task_key, epic, fixed_chain, checkout_env_id, checkout_base_sha, checkout_base_ref, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      threadId,
+      projectId,
+      taskKey,
+      options.epic ? 1 : 0,
+      options.fixedChain,
+      options.checkoutEnvId ?? null,
+      options.checkoutBaseSha ?? null,
+      options.checkoutBaseRef ?? null,
+      Date.now(),
+    );
+  }
+
+  function setDirtySig(threadId: string, sig: string | null): void {
+    db.prepare("UPDATE orch_managers SET dirty_sig = ? WHERE thread_id = ?").run(sig, threadId);
   }
 
   function getManager(threadId: string): ManagerRow | undefined {
@@ -152,6 +185,12 @@ export function createRunStore(db: EngineDb) {
     return db
       .prepare("SELECT * FROM orch_runs WHERE task_key = ? AND status = 'active' LIMIT 1")
       .get(taskKey) as RunRow | undefined;
+  }
+
+  function activeRunForManager(threadId: string): RunRow | undefined {
+    return db
+      .prepare("SELECT * FROM orch_runs WHERE manager_thread_id = ? AND status = 'active' LIMIT 1")
+      .get(threadId) as RunRow | undefined;
   }
 
   function startStep(runId: string, role: string, threadId: string): StepRow {
@@ -285,6 +324,7 @@ export function createRunStore(db: EngineDb) {
 
   return {
     createManager,
+    setDirtySig,
     getManager,
     createRun,
     setPlanSha,
@@ -296,6 +336,7 @@ export function createRunStore(db: EngineDb) {
     releaseFeedback,
     getRun,
     activeRunForTask,
+    activeRunForManager,
     startStep,
     finishStep,
     runningStepByThread,

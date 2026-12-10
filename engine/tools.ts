@@ -4,6 +4,8 @@ import { z } from "zod";
 
 import { blockRun } from "./block";
 import { buildBrief } from "./brief";
+import { epicChildren, firstUnclosed } from "./epic";
+import { enforceManagerCheckout } from "./checkout";
 import { completeRun } from "./finish";
 import {
   awaitReadyEnvironment,
@@ -20,14 +22,14 @@ import { describeIssues, type ChainDef, type RoleDef } from "./profiles/schema";
 import type { RunRow, StepRow } from "./store/runs";
 import { decide, describeAllowed, nextAfterReport } from "./transitions";
 
-const MANAGER_TOOLS = ["orch_start_run", "orch_spawn_role", "orch_transition", "orch_finish"];
+const MANAGER_TOOLS = ["orch_start_run", "orch_next_task", "orch_record_decisions", "orch_spawn_role", "orch_transition", "orch_finish"];
 const ROLE_TOOLS = ["orch_report"];
 
-function fail(text: string): PluginAgentToolResult {
+export function fail(text: string): PluginAgentToolResult {
   return { content: [{ type: "text", text }], isError: true };
 }
 
-function succeed(value: unknown): PluginAgentToolResult {
+export function succeed(value: unknown): PluginAgentToolResult {
   return JSON.stringify(value);
 }
 
@@ -150,11 +152,41 @@ export function registerTools(context: EngineContext): void {
     name: "orch_start_run",
     description:
       "Start an orchestrator run for a task: creates the run and the task worktree. Manager only.",
-    parameters: z.object({ taskKey: z.string().min(1), chain: z.string().min(1) }),
-    async execute({ taskKey, chain: chainId }, ctx) {
+    parameters: z.object({
+      taskKey: z.string().min(1),
+      chain: z.string().min(1),
+      reason: z.string().trim().min(1),
+    }),
+    async execute({ taskKey, chain: chainId, reason: triage }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const manager = store.getManager(ctx.threadId);
-      if (!manager || manager.task_key !== taskKey) {
+      if (!manager) return fail(`this thread is not the Manager of ${taskKey}`);
+      if (manager.epic === 1) {
+        if (taskKey === manager.task_key) {
+          return fail(`${taskKey} is the epic itself; start its sub-tasks one by one (orch_next_task tells which)`);
+        }
+        const children = await epicChildren(context, manager.task_key);
+        if (!children) return fail(`epic ${manager.task_key} not found`);
+        if (!children.some((child) => child.key === taskKey)) {
+          return fail(`${taskKey} is not a sub-task of ${manager.task_key}`);
+        }
+        const expected = firstUnclosed(children);
+        if (!expected || expected.key !== taskKey) {
+          return fail(
+            expected
+              ? `${taskKey} is not the next sub-task of ${manager.task_key}; the next one is ${expected.key}`
+              : `every sub-task of ${manager.task_key} is closed`,
+          );
+        }
+        if (store.activeRunForManager(ctx.threadId)) {
+          return fail("the previous run of this Manager is still active; finish it before the next sub-task");
+        }
+      } else if (manager.task_key !== taskKey) {
         return fail(`this thread is not the Manager of ${taskKey}`);
+      }
+      if (manager.fixed_chain && manager.fixed_chain !== chainId) {
+        return fail(`the chain is fixed by the user to "${manager.fixed_chain}"; start the run with it`);
       }
       const profiles = profilesOf(context);
       if (!profiles.ok) return fail(`profiles are invalid:\n${profiles.errors.join("\n")}`);
@@ -212,7 +244,16 @@ export function registerTools(context: EngineContext): void {
           branchName: environment.branchName,
         });
         if (!baseSha) store.recordEvent(run.id, "base_unavailable", { path: environment.path });
-        store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version });
+        store.recordEvent(run.id, "run_started", { chain: chain.id, profileVersion: profiles.version, reason: triage });
+        try {
+          await tracker.call("createComment", {
+            taskId: task.id,
+            body: `**manager · triage · ${chain.id}**\n\n${triage}`,
+            notify: false,
+          });
+        } catch (error) {
+          store.recordEvent(run.id, "comment_failed", { reason: reason(error) });
+        }
         return succeed({
           runId: run.id,
           taskKey,
@@ -237,6 +278,8 @@ export function registerTools(context: EngineContext): void {
       "Start the role of the run's current state in a sub-thread inside the task worktree. Manager only.",
     parameters: z.object({ runId: z.string().min(1), role: z.string().min(1) }),
     async execute({ runId, role: roleId }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");
@@ -260,6 +303,13 @@ export function registerTools(context: EngineContext): void {
         if (!role || !role.artifact) return fail(`role "${roleId}" is not defined`);
         const task = await findTask(context, run.task_key);
         if (!task) return fail(`task ${run.task_key} not found`);
+        const epic = task.parentTaskId
+          ? (
+              (await tracker.call("getTask", { taskId: task.parentTaskId })) as {
+                task: { key: string; title: string; description: string } | null;
+              }
+            ).task
+          : null;
         let spawned;
         try {
           const environment = await awaitReadyEnvironment(
@@ -277,6 +327,7 @@ export function registerTools(context: EngineContext): void {
             prompt: buildBrief({
               role,
               task: { key: task.key, title: task.title, description: task.description ?? "" },
+              epic,
               worktree: { path: environment.path, branch: environment.branchName },
               artifactPath: artifactFor(run.task_key, role.artifact),
               earlier: store.listSteps(run.id).map((step) => ({
@@ -481,6 +532,8 @@ export function registerTools(context: EngineContext): void {
       reason: z.string().optional(),
     }),
     async execute({ runId, to, reason: why }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");
@@ -535,6 +588,8 @@ export function registerTools(context: EngineContext): void {
       reason: z.string().optional(),
     }),
     async execute({ runId, status, reason: why }, ctx) {
+      const unclean = await enforceManagerCheckout(context, ctx.threadId);
+      if (unclean) return unclean;
       const run = store.getRun(runId);
       if (!run || run.manager_thread_id !== ctx.threadId) {
         return fail("this thread is not the Manager of that run");

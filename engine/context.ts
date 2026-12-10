@@ -43,9 +43,11 @@ export type TrackerTask = {
   id: string;
   projectId: string;
   key: string;
+  number: number;
   title: string;
   description: string | null;
   status: string;
+  parentTaskId: string | null;
 };
 
 export function profilesOf(context: EngineContext): LoadResult {

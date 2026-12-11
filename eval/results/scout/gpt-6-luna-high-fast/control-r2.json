@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "role": "scout",
+  "candidate": "gpt-6-luna-high-fast",
+  "variable": "model",
+  "case": "control",
+  "case_kind": "control",
+  "repeat": 2,
+  "provider": "codex",
+  "model": "gpt-6-luna",
+  "reasoning": "high",
+  "service_tier": "fast",
+  "snapshot_fingerprint": "25c86bca476d40e5b6cb6ada7ad7027204f4848ef8e7387de9f566d1dd30af2f",
+  "profile_version": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "input_revision": {
+    "base_sha": "00452a59ba1cd03abf4533e771050e1ce978b208",
+    "frozen_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "freeze_commit": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "run_id": "3e4a431c-f5c8-48f2-9ef9-7f608109030a",
+  "quality": {
+    "accepted": true,
+    "score": 0.75,
+    "details": [
+      "3 of 4 hidden facts found (minimum share 0.75)",
+      "missing fact: legacy-helper"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 46816,
+    "compute_ms": 46816
+  },
+  "usage": {
+    "input_tokens": 200114,
+    "output_tokens": 2303,
+    "cached_input_tokens": 164096,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": null,
+    "source": "unknown"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

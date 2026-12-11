@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "role": "planner",
+  "candidate": "claude-opus-5-5-medium",
+  "variable": "model",
+  "case": "control",
+  "case_kind": "control",
+  "repeat": 2,
+  "provider": "claude-code",
+  "model": "claude-opus-5-5",
+  "reasoning": "medium",
+  "service_tier": null,
+  "snapshot_fingerprint": "259cc35640de8e1f655bbccfc59a3e9147786fdc8bbceed15a74416505d07b31",
+  "profile_version": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "input_revision": {
+    "base_sha": "7a3868234190b7fb8ba4c68523e2626aed022515",
+    "frozen_sha256": "91aa81b465867f1643028689bd9f2defafa954a935b1040859d4a1eca6ef74db"
+  },
+  "freeze_commit": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "run_id": "49115cc5-949d-4017-9f6b-84b557ba3632",
+  "quality": {
+    "accepted": false,
+    "score": null,
+    "details": [
+      "the step ended without a report",
+      "scope_rejected (plan) invalid YAML: Nested mappings are not allowed in compact mappings at line 17, column 13:\n\n    covers: guard that the frozen output \"a: 1.00\\nb: 2.50\" still holds; must p…\n            ^\n",
+      "run blocked: loop planner:scope passed 0 refused reports (rework_limit)"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 1,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 52835,
+    "compute_ms": 52835
+  },
+  "usage": {
+    "input_tokens": 14,
+    "output_tokens": 6775,
+    "cached_input_tokens": 341585,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 0.203873,
+    "source": "price_table"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

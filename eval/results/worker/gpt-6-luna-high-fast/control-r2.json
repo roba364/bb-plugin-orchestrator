@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "role": "worker",
+  "candidate": "gpt-6-luna-high-fast",
+  "variable": "model",
+  "case": "control",
+  "case_kind": "control",
+  "repeat": 2,
+  "provider": "codex",
+  "model": "gpt-6-luna",
+  "reasoning": "high",
+  "service_tier": "fast",
+  "snapshot_fingerprint": "8a6de091367a3dea68815ae64135c4442a0709aeca281bf5b7b2c0f7fdc29053",
+  "profile_version": "393981c907d9508bf7869fbadb5d4560c01c5cff",
+  "input_revision": {
+    "base_sha": "de65ac253bd76e9f9e4c0445a7f6785d9e42e9b3",
+    "frozen_sha256": "e5ee7860cb6f3e5116afa0314c9871a80ae1fb826f24013f37abf8fabd8e4d55"
+  },
+  "freeze_commit": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "run_id": "7b074b8d-4937-4598-9cfe-4a3e94fe4114",
+  "quality": {
+    "accepted": false,
+    "score": null,
+    "details": [
+      "hidden checks failed:\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: -2.67,\n    expected: -2.68,\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 144730,
+    "compute_ms": 144730
+  },
+  "usage": {
+    "input_tokens": 1087187,
+    "output_tokens": 6255,
+    "cached_input_tokens": 1033728,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": null,
+    "source": "unknown"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

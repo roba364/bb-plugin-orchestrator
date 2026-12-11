@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "role": "retro",
+  "candidate": "gpt-6.2-sol-medium",
+  "variable": "model",
+  "case": "control",
+  "case_kind": "control",
+  "repeat": 1,
+  "provider": "codex",
+  "model": "gpt-6.2-sol",
+  "reasoning": "medium",
+  "service_tier": null,
+  "snapshot_fingerprint": "1cbe7a76d96f58be3935c66146410142184ab6bb5821b06248e295c199790e80",
+  "profile_version": "393981c907d9508bf7869fbadb5d4560c01c5cff",
+  "input_revision": {
+    "base_sha": "retro-seed",
+    "frozen_sha256": "a51c71f255117948dd32475205defb3861281b48aea7170d03f0494ada23736d"
+  },
+  "freeze_commit": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "run_id": "retro:control:gpt-6.2-sol-medium:r1:1796982709855",
+  "quality": {
+    "accepted": true,
+    "score": null,
+    "details": []
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 43207,
+    "compute_ms": null
+  },
+  "usage": {
+    "input_tokens": 418905,
+    "output_tokens": 1153,
+    "cached_input_tokens": 349568,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 0.9192536,
+    "source": "price_table"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

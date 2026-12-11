@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "role": "worker",
+  "candidate": "gpt-6-luna-high-fast",
+  "variable": "model",
+  "case": "control",
+  "case_kind": "control",
+  "repeat": 1,
+  "provider": "codex",
+  "model": "gpt-6-luna",
+  "reasoning": "high",
+  "service_tier": "fast",
+  "snapshot_fingerprint": "8a6de091367a3dea68815ae64135c4442a0709aeca281bf5b7b2c0f7fdc29053",
+  "profile_version": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "input_revision": {
+    "base_sha": "de65ac253bd76e9f9e4c0445a7f6785d9e42e9b3",
+    "frozen_sha256": "e5ee7860cb6f3e5116afa0314c9871a80ae1fb826f24013f37abf8fabd8e4d55"
+  },
+  "freeze_commit": "f0cf900cd126f89bfa2649994ff15a0b57f3b259",
+  "run_id": "0845df4b-e03a-4335-933f-9c8c6bd536af",
+  "quality": {
+    "accepted": true,
+    "score": null,
+    "details": []
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 93718,
+    "compute_ms": 93718
+  },
+  "usage": {
+    "input_tokens": 554685,
+    "output_tokens": 4832,
+    "cached_input_tokens": 505088,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": null,
+    "source": "unknown"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

@@ -234,32 +234,51 @@ const MANAGER_TOOL_NAMES_IN_ORDER = [
   "orch_finish",
 ];
 
-const BEFORE_MIGRATION: Record<string, { model: string; writes: boolean; tools: string[] }> = {
-  manager: { model: "claude-opus-5-5", writes: false, tools: MANAGER_TOOL_NAMES_IN_ORDER },
-  scout: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
-  planner: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
-  worker: { model: "claude-sonnet-5-5", writes: true, tools: ["orch_report"] },
-  reviewer: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
-  shipper: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report", "orch_gate"] },
-  watcher: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_report"] },
-  retro: { model: "claude-sonnet-5-5", writes: false, tools: ["orch_metrics", "orch_run_case", "orch_retro_file", "orch_retro_verify"] },
+const SHIPPED: Record<string, { provider: string; model: string; reasoning: string; writes: boolean; tools: string[]; excluded?: boolean }> = {
+  manager: { provider: "claude-code", model: "claude-sonnet-5-5", reasoning: "medium", writes: false, tools: MANAGER_TOOL_NAMES_IN_ORDER },
+  scout: { provider: "claude-code", model: "claude-sonnet-5-5", reasoning: "medium", writes: false, tools: ["orch_report"] },
+  planner: { provider: "codex", model: "gpt-6.2-sol", reasoning: "medium", writes: false, tools: ["orch_report"] },
+  worker: { provider: "claude-code", model: "claude-sonnet-5-5", reasoning: "medium", writes: true, tools: ["orch_report"] },
+  reviewer: { provider: "claude-code", model: "claude-opus-5-5", reasoning: "high", writes: false, tools: ["orch_report"] },
+  shipper: { provider: "claude-code", model: "claude-sonnet-5-5", reasoning: "medium", writes: false, tools: ["orch_report", "orch_gate"], excluded: true },
+  watcher: { provider: "claude-code", model: "claude-sonnet-5-5", reasoning: "medium", writes: false, tools: ["orch_report"], excluded: true },
+  retro: { provider: "claude-code", model: "claude-opus-5-5", reasoning: "medium", writes: false, tools: ["orch_metrics", "orch_run_case", "orch_retro_file", "orch_retro_verify"] },
 };
 
-test("every role has a profile with the same values as before the migration", () => {
+test("every role has a profile with the values chosen by the A/B stand", () => {
   const { roles } = shipped();
-  expect([...roles.keys()].sort()).toEqual(Object.keys(BEFORE_MIGRATION).sort());
-  for (const [id, before] of Object.entries(BEFORE_MIGRATION)) {
+  expect([...roles.keys()].sort()).toEqual(Object.keys(SHIPPED).sort());
+  for (const [id, expected] of Object.entries(SHIPPED)) {
     expect(roles.get(id), id).toMatchObject({
-      providerId: "claude-code",
-      model: before.model,
-      reasoningLevel: "medium",
+      providerId: expected.provider,
+      model: expected.model,
+      reasoningLevel: expected.reasoning,
       serviceTier: null,
       skills: [],
-      writes: before.writes,
-      tools: before.tools,
-      selection: { status: "pending" },
+      writes: expected.writes,
+      tools: expected.tools,
       parent: null,
     });
+  }
+});
+
+test("no role is pending: a measured role links its results, an excluded one gives a reason", () => {
+  const { roles } = shipped();
+  for (const role of roles.values()) {
+    const selection = role.selection;
+    expect(selection.status, role.id).not.toBe("pending");
+    if (selection.status === "excluded") {
+      expect(SHIPPED[role.id]!.excluded, role.id).toBe(true);
+      expect(selection.reason.length, role.id).toBeGreaterThan(0);
+    } else {
+      expect(SHIPPED[role.id]!.excluded, role.id).toBeUndefined();
+      expect(["selected", "tie"]).toContain(selection.status);
+      const text = readFileSync(resolve(selection.results), "utf8");
+      const candidate = `${role.model}-${role.reasoningLevel}`;
+      expect(text, role.id).toContain(candidate);
+      expect(selection.freeze_commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(selection.runs).toBeGreaterThanOrEqual(2);
+    }
   }
 });
 

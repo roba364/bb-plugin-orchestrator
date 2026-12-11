@@ -85,7 +85,7 @@ All keys are required except `service_tier`; an unknown key, an empty value or a
 - `skills`: skill ids; every id must be a directory `skills/<id>/SKILL.md` of the plugin, names are unique. May be empty, but is stated.
 - `tools`: names of `orch_*` tools. A role with a `verdict` lists `orch_report`; the shipper also lists `orch_gate`.
 - `writes`: whether the role may change source files.
-- `selection`: how the model was chosen. `{ status: pending }` until an A/B result exists; later `{ status: selected | tie, results: <path of the result file>, freeze_commit: <commit>, runs: <number> }`.
+- `selection`: how the model was chosen. `{ status: pending }` until an A/B result exists; later `{ status: selected | tie, results: <path of the result file>, freeze_commit: <commit>, runs: <number> }`. A role that is not measured on purpose carries `{ status: excluded, reason: <non-empty text> }`: the loader refuses an empty reason, the Profiles tab shows the status and the reason, and `ab select --apply` neither blocks on it nor rewrites it.
 
 What enforces each key:
 

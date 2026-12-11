@@ -234,7 +234,7 @@ new migrations at the end of the list.
 
 ## Role profiles
 
-What a role runs on lives in `profiles/<role>.yaml` (provider, model, reasoning, optional `service_tier`, skills, tools, `writes`, `selection`); its prompt and contract (`artifact`, `verdict`, `long_lived`) stay in `roles/<role>.md`. The loader refuses a role without every field. The profile is applied to the real thread: `threads.spawn` gets the provider, model, reasoning and tier, and `bb.agents.configure` gives the thread exactly the listed skills and tools. `selection` stays `pending` until a model is chosen by A/B tests. The format, the table of what enforces each key and the limits are in `profiles/Profiles.md`, section Role profiles.
+What a role runs on lives in `profiles/<role>.yaml` (provider, model, reasoning, optional `service_tier`, skills, tools, `writes`, `selection`); its prompt and contract (`artifact`, `verdict`, `long_lived`) stay in `roles/<role>.md`. The loader refuses a role without every field. The profile is applied to the real thread: `threads.spawn` gets the provider, model, reasoning and tier, and `bb.agents.configure` gives the thread exactly the listed skills and tools. `selection` is `pending` until a model is chosen by A/B tests, `selected` or `tie` after `ab select --apply`, and `excluded` (with a `reason`) for a role that is not measured, such as the shipper and the watcher, which have no push access to the scratch repository. The format, the table of what enforces each key and the limits are in `profiles/Profiles.md`, section Role profiles.
 
 ## A/B stand
 
@@ -247,7 +247,7 @@ bb orchestrator ab collect <run id | retro id> [--observation <file>]
 bb orchestrator ab grade <run id> [--regrade]                  # planner and reviewer only; --regrade: another grade of a calibration run, the first decides
 bb orchestrator ab freeze                                      # commit eval/freeze.json; run once, before the control runs
 bb orchestrator ab report [--role <role>]                      # eval/results/<role>.md
-bb orchestrator ab select [--role <role>] [--apply]            # --apply writes provider/model/reasoning/service_tier and selection into profiles/<role>.yaml
+bb orchestrator ab select [--role <role>] [--apply]            # --apply writes provider/model/reasoning/service_tier and selection into profiles/<role>.yaml; excluded roles are skipped and listed
 ```
 
 - **Cases.** `eval/ort/` is a small JS library with three tasks: `k1` and `k2` calibrate the rubric and the script, `control` is measured after the freeze. `ab run` refuses `control` before the freeze and a calibration case after it. Hidden checks live in `eval/ort/hidden/<case>/` and are not in the role's checkout; reading them fails the measurement (`peeked`).

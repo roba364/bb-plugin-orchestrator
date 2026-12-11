@@ -172,7 +172,7 @@ test("orchGetRun returns steps with verdicts, artifacts, reworks, times and toke
     expect(step.artifact).toMatchObject({ availability: "stored", sha256: expect.any(String), bytes: expect.any(Number) });
     expect(step.endedAt).toBeGreaterThanOrEqual(step.startedAt);
     expect(step.usage).toMatchObject({ inputTokens: 10, outputTokens: 100, cachedInputTokens: 1000 });
-    expect(step.settings).toMatchObject({ provider: "claude-code" });
+    expect(step.settings).toMatchObject({ provider: step.role === "planner" ? "codex" : "claude-code" });
   }
   expect(run.steps[3].verdict).toMatchObject({ status: "rework", findings: ["guard the cycle"] });
   expect(run.reworks).toEqual([{ loop: "reviewer>worker", count: 1, max: 3 }]);

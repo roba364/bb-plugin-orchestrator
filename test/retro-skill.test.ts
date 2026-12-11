@@ -45,7 +45,7 @@ test("bb orchestrator retro spawns a retro thread with the role model, the argum
   expect(call).toMatchObject({
     projectId: LAUNCHER_PROJECT,
     providerId: "claude-code",
-    model: "claude-sonnet-5-5",
+    model: "claude-opus-5-5",
     reasoningLevel: "medium",
     environment: { type: "project-default" },
     pluginMetadata: { role: "retro" },

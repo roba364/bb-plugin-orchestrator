@@ -1,9 +1,12 @@
-provider: claude-code
-model: claude-sonnet-5-5
+provider: codex
+model: gpt-6.2-sol
 reasoning: medium
 skills: []
 tools:
   - orch_report
 writes: false
 selection:
-  status: pending
+  status: selected
+  results: eval/results/planner.md
+  freeze_commit: f0cf900cd126f89bfa2649994ff15a0b57f3b259
+  runs: 2

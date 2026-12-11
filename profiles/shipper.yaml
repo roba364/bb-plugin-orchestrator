@@ -7,4 +7,5 @@ tools:
   - orch_gate
 writes: false
 selection:
-  status: pending
+  status: excluded
+  reason: "not measured on the A/B stand: no push access to a scratch repository (decision of 2026-12-10)"

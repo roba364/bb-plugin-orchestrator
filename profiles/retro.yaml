@@ -1,5 +1,5 @@
 provider: claude-code
-model: claude-sonnet-5-5
+model: claude-opus-5-5
 reasoning: medium
 skills: []
 tools:
@@ -9,4 +9,7 @@ tools:
   - orch_retro_verify
 writes: false
 selection:
-  status: pending
+  status: selected
+  results: eval/results/retro.md
+  freeze_commit: f0cf900cd126f89bfa2649994ff15a0b57f3b259
+  runs: 2

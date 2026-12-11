@@ -6,4 +6,7 @@ tools:
   - orch_report
 writes: true
 selection:
-  status: pending
+  status: selected
+  results: eval/results/worker.md
+  freeze_commit: f0cf900cd126f89bfa2649994ff15a0b57f3b259
+  runs: 2

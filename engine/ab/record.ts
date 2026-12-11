@@ -15,6 +15,22 @@ import { resultRecord, type AbRole, type ResultRecord } from "./types";
 
 const INTERVENTION_KINDS = new Set(["attention_raised", "resumed_by_owner"]);
 
+function endReasons(context: EngineContext, runId: string): string[] {
+  const out: string[] = [];
+  for (const event of context.store.listEvents(runId)) {
+    const payload = JSON.parse(event.payload_json) as Record<string, unknown>;
+    if (event.kind === "scope_rejected") {
+      const files = Array.isArray(payload.files) && payload.files.length > 0 ? `: ${payload.files.join(", ")}` : "";
+      out.push(`scope_rejected (${String(payload.kind ?? "")})${files}${payload.message ? ` ${String(payload.message)}` : ""}`);
+    } else if (event.kind === "report_invalid") {
+      out.push(`report_invalid: ${Array.isArray(payload.problems) ? payload.problems.join("; ") : String(payload.problems ?? "")}`);
+    } else if (event.kind === "run_finished" && payload.status !== "done") {
+      out.push(`run ${String(payload.status)}: ${String(payload.reason ?? "no reason")} (${String(payload.cause ?? "unknown cause")})`);
+    }
+  }
+  return out;
+}
+
 export async function collectRecord(
   context: EngineContext,
   runId: string,
@@ -37,7 +53,7 @@ export async function collectRecord(
   const events = log.rows.map((row) => JSON.stringify((row as { data?: unknown }).data ?? row));
   const graded = (GRADED_ROLES as readonly string[]).includes(payload.role);
   const grade = graded ? gradeOfRun(context, runId) : undefined;
-  if (graded && (!grade || grade.payload.status !== "graded")) {
+  if (graded && step.status === "reported" && (!grade || grade.payload.status !== "graded")) {
     return { ok: false, error: `the ${payload.role} artifact is not graded yet: run \`ab grade ${runId}\` and wait for the grader` };
   }
   const profilesRole = (() => {
@@ -57,7 +73,7 @@ export async function collectRecord(
           events,
           observation: options.observation,
         })
-      : { accepted: false, score: null, details: ["the step ended without a report"], peeked: false, writes_violation: false };
+      : { accepted: false, score: null, details: ["the step ended without a report", ...endReasons(context, runId)], peeked: false, writes_violation: false };
   const details = [...evaluated.details];
   let accepted = evaluated.accepted;
   let score = evaluated.score;

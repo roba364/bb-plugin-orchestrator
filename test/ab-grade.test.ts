@@ -203,3 +203,58 @@ test("a regrade that is still pending does not change the decision", async () =>
   expect(collected.exitCode, String(collected.stderr)).toBe(0);
   expect(lastJson(String(collected.stdout))).toMatchObject({ accepted: true });
 });
+
+async function startedRole(role: "planner" | "reviewer") {
+  state.root = makeStandRoot();
+  roots.push(state.root);
+  const harness = await activate();
+  await seedProject(harness, "ORT", LAUNCHER_PROJECT);
+  ortEnvironment();
+  harness.sdk.stub("threads.events.list", () => []);
+  const started = await harness.runCli(["ab", "run", role, role === "planner" ? "claude-opus-5-5-medium" : "gpt-6.2-sol-medium", "--case", "k1", "--repeat", "1"], LAUNCHER);
+  expect(started.exitCode, String(started.stderr)).toBe(0);
+  const json = lastJson(String(started.stdout)) as { runId: string; threadId: string };
+  return { harness, ...json };
+}
+
+function recordAt(stdout: string) {
+  return JSON.parse(readFileSync(stdout.split("\n")[0]!, "utf8")) as { quality: { accepted: boolean; details: string[] }; time: { wall_ms: number } };
+}
+
+test("a planner whose run was blocked by an invalid plan gets an accepted=false record without a grade", async () => {
+  const { harness, runId, threadId } = await startedRole("planner");
+  writeArtifact("planner", "---\nscope: [unclosed\n---\n# Plan\n", "ORT-1");
+  const reported = await tool(harness, "orch_report", { verdict: { status: "ok", summary: "plan" } }, roleCtx(threadId));
+  expect(reported.isError).toBe(true);
+  expect(await getRun(harness, runId)).toMatchObject({ status: "blocked" });
+  const graded = await harness.runCli(["ab", "grade", runId], LAUNCHER);
+  expect(graded.exitCode).toBe(1);
+  expect(String(graded.stderr)).toContain("no reported planner artifact");
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  expect(lastJson(String(collected.stdout))).toMatchObject({ accepted: false });
+  const record = recordAt(String(collected.stdout));
+  expect(record.quality.accepted).toBe(false);
+  expect(record.quality.details.join("\n")).toMatch(/blocked|rework|scope/i);
+});
+
+test("a reviewer step that ended without a report gets an accepted=false record with the reason", async () => {
+  const { harness, runId, threadId } = await startedRole("reviewer");
+  const store = createRunStore(host!.bb.storage.database());
+  const step = store.stepByThread(threadId)!;
+  store.failStep(step.id);
+  store.recordEvent(runId, "run_finished", { status: "blocked", reason: "reviewer thread stopped", cause: "step_failed" });
+  store.finishRun(runId, "blocked");
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode, String(collected.stderr)).toBe(0);
+  const record = recordAt(String(collected.stdout));
+  expect(record.quality.accepted).toBe(false);
+  expect(record.quality.details.join("\n")).toContain("reviewer thread stopped");
+});
+
+test("a planner that reported normally still needs the grade", async () => {
+  const { harness, runId } = await gradedPlanner();
+  const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
+  expect(collected.exitCode).toBe(1);
+  expect(String(collected.stderr)).toContain("not graded");
+});

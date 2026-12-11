@@ -10,7 +10,7 @@ export function makeStandRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "orch-stand-"));
   for (const dir of ["roles", "profiles", "skills", "eval", "engine/ab"]) {
     mkdirSync(join(root, dir), { recursive: true });
-    cpSync(resolve(dir), join(root, dir), { recursive: true, filter: (source) => relative(resolve("eval/results"), source).startsWith("..") });
+    cpSync(resolve(dir), join(root, dir), { recursive: true, filter: (source) => source !== resolve("eval/freeze.json") && relative(resolve("eval/results"), source).startsWith("..") });
   }
   const run = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...args], { stdio: "ignore" });
   run("init", "-q", "-b", "main");

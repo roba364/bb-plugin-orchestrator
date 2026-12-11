@@ -244,7 +244,7 @@ test("a reviewer step that ended without a report gets an accepted=false record 
   const step = store.stepByThread(threadId)!;
   store.failStep(step.id);
   store.recordEvent(runId, "run_finished", { status: "blocked", reason: "reviewer thread stopped", cause: "step_failed" });
-  store.finishRun(runId, "blocked");
+  store.blockRun(runId);
   const collected = await harness.runCli(["ab", "collect", runId], LAUNCHER);
   expect(collected.exitCode, String(collected.stderr)).toBe(0);
   const record = recordAt(String(collected.stdout));

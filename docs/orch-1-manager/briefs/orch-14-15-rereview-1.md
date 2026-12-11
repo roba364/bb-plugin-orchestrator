@@ -1,0 +1,4 @@
+ORCH-14+15, повторное ревью дельты после доработки 1/3. Head `3bcb81f` (предыдущий `cfac8fd`). Пользователь расширил scope на `engine/epic.ts` (только для пункта 2). Проверь `git diff cfac8fd..3bcb81f`: закрыты ли твои находки 1–5, нет ли регрессий и выхода за scope.
+Отдельно оцени: `enforceManagerCheckout` (`engine/checkout.ts`, вне scope) по-прежнему смотрит на `getManager`, и у заменённого Manager'а проверка checkout идёт до отказа tool'а. Может ли заменённый Manager через эту проверку вызвать побочный эффект (блок run'а, Needs you, запись в журнал, изменение checkout нового Manager'а)? Если да — это находка; если безвредно — так и напиши.
+Также нет отдельного теста «успешная доставка не стирает чужой kind attention» — оцени, нужен ли.
+Прогони `heavy npm test`, `heavy npm run typecheck`, `npm run check:bundle`. Ответ: OK или находки (major/minor) в прежнем формате.

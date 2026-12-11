@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "role": "planner",
+  "candidate": "claude-opus-5-5-medium",
+  "variable": "model",
+  "case": "k1",
+  "case_kind": "calibration",
+  "repeat": 1,
+  "provider": "claude-code",
+  "model": "claude-opus-5-5",
+  "reasoning": "medium",
+  "service_tier": null,
+  "snapshot_fingerprint": "259cc35640de8e1f655bbccfc59a3e9147786fdc8bbceed15a74416505d07b31",
+  "profile_version": "29d6851a71dedd39a74568ba24270ccc1c0d6c66",
+  "input_revision": {
+    "base_sha": "0f09975db5aa3a367e8829e2a8b77c3c2cb7b7e4",
+    "frozen_sha256": "5deca9948882cae63a7339468bb4d03f6563a4a60de8787562107d50bf6c4072"
+  },
+  "freeze_commit": null,
+  "run_id": "e1708f6f-b450-4aa9-80c7-37c56bf7141e",
+  "quality": {
+    "accepted": true,
+    "score": 0.8181818181818182,
+    "details": [
+      "2 grades (0.82, 0.82), spread 0.00; the first grade decides"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 38346,
+    "compute_ms": 38346
+  },
+  "usage": {
+    "input_tokens": 12,
+    "output_tokens": 4597,
+    "cached_input_tokens": 283860,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 1.227428,
+    "source": "price_table_cached_at_input_rate"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

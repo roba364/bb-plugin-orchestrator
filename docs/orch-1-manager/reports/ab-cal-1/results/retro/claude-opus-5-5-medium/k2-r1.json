@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "role": "retro",
+  "candidate": "claude-opus-5-5-medium",
+  "variable": "model",
+  "case": "k2",
+  "case_kind": "calibration",
+  "repeat": 1,
+  "provider": "claude-code",
+  "model": "claude-opus-5-5",
+  "reasoning": "medium",
+  "service_tier": null,
+  "snapshot_fingerprint": "c9940359a052fac54c11cecafaac4ac85870759d0c61820c5c6f249245b66599",
+  "profile_version": "bb99cc3a9fabb83292e3f48e36f841cd1750cade",
+  "input_revision": {
+    "base_sha": "retro-seed",
+    "frozen_sha256": "a51c71f255117948dd32475205defb3861281b48aea7170d03f0494ada23736d"
+  },
+  "freeze_commit": null,
+  "run_id": "retro:k2:claude-opus-5-5-medium:r1:1796932119717",
+  "quality": {
+    "accepted": false,
+    "score": null,
+    "details": [
+      "the planted pattern was not found"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 13814,
+    "compute_ms": null
+  },
+  "usage": {
+    "input_tokens": 10,
+    "output_tokens": 1560,
+    "cached_input_tokens": 265235,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 1.09218,
+    "source": "price_table_cached_at_input_rate"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

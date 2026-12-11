@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "role": "reviewer",
+  "candidate": "claude-opus-5-5-high",
+  "variable": "model",
+  "case": "k1",
+  "case_kind": "calibration",
+  "repeat": 1,
+  "provider": "claude-code",
+  "model": "claude-opus-5-5",
+  "reasoning": "high",
+  "service_tier": null,
+  "snapshot_fingerprint": "e751a8f0bf1610fb804c26962478a776939bedbb5211f55bc6e6468dabdf8fca",
+  "profile_version": "29d6851a71dedd39a74568ba24270ccc1c0d6c66",
+  "input_revision": {
+    "base_sha": "902195b52e280a67695d7f615de5a9c02adb8a34",
+    "frozen_sha256": "c8c8205f7f932daec91a6c3f92c5edd80d7441c622a687860373725d45546caa"
+  },
+  "freeze_commit": null,
+  "run_id": "4ebfa3c6-1159-44e8-b519-28b1d9e663d9",
+  "quality": {
+    "accepted": true,
+    "score": 1,
+    "details": [
+      "2 grades (1.00, 1.00), spread 0.00; the first grade decides"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 28207,
+    "compute_ms": 28207
+  },
+  "usage": {
+    "input_tokens": 14,
+    "output_tokens": 3005,
+    "cached_input_tokens": 334605,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 1.398576,
+    "source": "price_table_cached_at_input_rate"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

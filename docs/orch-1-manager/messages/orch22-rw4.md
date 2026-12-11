@@ -1,0 +1,10 @@
+Доработка 4 ORCH-22 (сверх лимита, разрешена пользователем) — по живой калибровке manager. Правила те же (TDD: красный тест → увидь падение → фикс; без комментариев; heavy; локальные коммиты; чистое дерево).
+
+Живой факт: run manager k1 (`a8bfb90f…`, chain ab-manager) прошёл чисто — scout→planner→worker→reviewer→done, без rework, без attention, без вопросов. Запись стенда: `accepted=false`, `4 intervention(s)`, `a role without write permission changed files outside its artifact directory`.
+
+1. major — `engine/ab/manager-run.ts` (collect Manager'а): `evaluateRole({ role: "manager", writes: false, worktree: run.worktree_path, … })` проверяет worktree задачи, где worker законно менял код → ложный `writes_violation`. Для Manager проверка writes по worktree задачи не применяется (Manager не пишет файлы задачи; нарушение ролей run'а — их собственное дело). Тест: run ab-manager, где worker изменил `src/*` → manager accepted, `writes_violation: false`.
+2. major — там же: `questions = log.rows.filter(row => ASK_PATTERN.test(JSON.stringify(row)))` ловит слово в любом событии (промпт, описания tools и т.п.) → 4 ложных вмешательства. Считать только реальные вызовы инструмента вопроса пользователю (по типу события / имени вызванного tool), не по тексту. Тест: событие с текстом «AskUserQuestion» в промпте/описании не считается; реальный tool call — считается.
+3. minor — `ab grade`: повторный грейд того же run'а отказывает («already has a grade»), а калибровка требует перегрейда для оценки шума грейдера. Разрешить повторный грейд явным флагом (например `--regrade`) только для calibration-кейсов; в записи/отчёте видны все грейды и их разброс, решение по run'у — по первому (или опиши выбранное правило). Тест.
+4. minor — `ab collect` повторно для уже собранного run'а (нужно перессобрать manager k1/k2 после фикса без новых прогонов): если сейчас отказывает или дублирует — разрешить перезапись записи того же run'а. Тест.
+
+В конце полный `heavy npm test`, `heavy npm run typecheck`, `bb plugin build .`, `npm run check:bundle`. Отчёт одним сообщением: что сделано, коммиты, проверки, `Red:`.

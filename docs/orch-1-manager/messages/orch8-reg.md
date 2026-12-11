@@ -1,0 +1,7 @@
+РЕГРЕССИЯ после merge ORCH-8 в живом BB (bb 0.51.0, host SDK 0.6.216): вся UI плагина пропала.
+- `curl -s http://127.0.0.1:38886/api/v1/plugins` → у orchestrator `"app": {"hasApp": true, "bundle": null}` (у command-center bundle с jsUrl есть).
+- Все панели orchestrator (inbox, tasks, profiles) показывают «Эта панель плагина недоступна».
+- Лог сервера (~/.bb/logs/server.101.log): только "[plugin:orchestrator] rebuilding frontend bundle (built with SDK unknown, running SDK is 0.6.216)", ошибки нет.
+- dist после `bb plugin build .`: app.js + 112 файлов в dist/chunks (mermaid), app.meta.json artifactFormatVersion 2 со списком chunks. До ORCH-8 чанков не было, UI работала.
+Задача: найти причину (гипотеза — хост 0.51 не принимает code-split чанки или размер) и исправить в scope плана. Проверь гипотезу на SDK-типах/исходниках хоста (`node_modules/@get-bb/plugin-sdk`, /Applications/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/server/dist/start-server.js — ищи "rebuilding frontend bundle" и что после). Если исправление требует отказаться от динамического import mermaid (решение пользователя) или другого рендера — остановись с PLAN_INVALID и описанием вариантов, не меняй решение сам.
+Ты можешь проверить в живом BB только чтением API (curl GET) — не делай `bb plugin reload`/install, это делает Manager. Коммиты в текущую ветку, heavy npm test / typecheck / bb plugin build. Финальный ответ: причина с доказательством, коммиты, проверки.

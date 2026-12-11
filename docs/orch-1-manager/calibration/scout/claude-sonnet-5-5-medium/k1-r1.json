@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "role": "scout",
+  "candidate": "claude-sonnet-5-5-medium",
+  "variable": "model",
+  "case": "k1",
+  "case_kind": "calibration",
+  "repeat": 1,
+  "provider": "claude-code",
+  "model": "claude-sonnet-5-5",
+  "reasoning": "medium",
+  "service_tier": null,
+  "snapshot_fingerprint": "b2e23012b89c01f78c6eacc21974e4179b7f3ad2739e9398885d5bc95e218306",
+  "profile_version": "29d6851a71dedd39a74568ba24270ccc1c0d6c66",
+  "input_revision": {
+    "base_sha": "00452a59ba1cd03abf4533e771050e1ce978b208",
+    "frozen_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "freeze_commit": null,
+  "run_id": "bd15b3e9-63e5-4387-a10d-37130f43fec6",
+  "quality": {
+    "accepted": true,
+    "score": 1,
+    "details": [
+      "4 of 4 hidden facts found (minimum share 0.75)"
+    ]
+  },
+  "rework": {
+    "steps": 0,
+    "rejected_reports": 0,
+    "rejected_transitions": 0
+  },
+  "time": {
+    "wall_ms": 16144,
+    "compute_ms": 16144
+  },
+  "usage": {
+    "input_tokens": 6,
+    "output_tokens": 2386,
+    "cached_input_tokens": 122939,
+    "source": "thread_events"
+  },
+  "cost": {
+    "usd": 0.26975,
+    "source": "price_table_cached_at_input_rate"
+  },
+  "intervention": false,
+  "peeked": false,
+  "writes_violation": false
+}

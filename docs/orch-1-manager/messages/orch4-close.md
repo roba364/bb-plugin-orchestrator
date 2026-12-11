@@ -1,0 +1,14 @@
+ORCH-4 done.
+- Branch `ticket/orch-4` (e9113d1) → merge `5bd905b` into `epic/orch-1` (--no-ff).
+- Checks (Manager, main checkout after merge, `npm ci`): `heavy npm test` 44 files / 473 tests passed; `heavy npm run typecheck` 0; `bb plugin build .` 0; `bb plugin reload orchestrator` → running; command-center and tasks untouched.
+- Reworks: plan 1 (decisions: per-edge loops, --chain, 3 extensions), review 1 of 3 (settle message suggested a refused orch_transition; reconcile mapped thread status from the real SDK `ThreadResponse`). Re-review OK.
+- Acceptance: all test criteria covered by the named tests (reviewer verified; suite green).
+- Manual run (live BB):
+  - OR-4 `--chain implement`: scout → planner → worker → reviewer → shipper (stub) → watcher (stub) → done, task → in_review. plan.md has the expected frontmatter; worker commit on the run branch; no push, no PR.
+  - OR-5 `--chain implement`: Manager drove reviewer→worker reworks; briefs carried the reason; the 4th rework was refused and blocked the run; Needs you card on the real board (screenshot orch-4-needs-you-or-5.jpg); "Run blocked" comment on the task.
+  - Real role idle without orch_report (worker attempt 3): step failed, Manager got the message, re-spawn attempt 4 passed. Counter `worker>worker` is separate from `reviewer>worker` (plan D5a).
+  - Fresh role thread: status/displayStatus `active`, not idle, before its first turn.
+  - Plugin reload mid-run: run continued, the next orch_report passed.
+  - claude-code / claude-sonnet-5-5 / medium accepted for every role.
+- Not checked live: thread.failed (only idle), reconcile of a role that went idle during the reload window, card dismissal by the user, profile edit mid-run (covered by tests only), Manager-initiated orch_finish(blocked) card (test only).
+- Follow-ups noticed (outside ORCH-4 scope): task stays in `backlog` while a run is active (no move to in_progress at start); role reports in `docs/orch/<KEY>/` stay untracked in the run worktree; Manager said they were in the branch.

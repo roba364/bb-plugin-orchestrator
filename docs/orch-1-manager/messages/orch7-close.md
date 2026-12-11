@@ -1,0 +1,9 @@
+ORCH-7 done.
+- Branch `ticket/orch-7` (9354dcb) → merge `ecb9811` into `epic/orch-1` (--no-ff).
+- Checks (Manager, main checkout after merge, `npm ci`): `heavy npm test` 53 files / 617 tests passed; `heavy npm run typecheck` 0; `bb plugin build .` 0; reload → orchestrator running; command-center and tasks untouched.
+- Decisions (user): Q1 --chain override; Q2 blocked stops the epic; Q3 free text → linked tracker project; Q4 grill before each big sub-task; Q5 closed = done/in_review/canceled; Q6 detective control of the Manager checkout; Q7 own worktree orch-manager/<KEY>; Q8 check failure refuses the call; E1–E4 accepted.
+- Worker deviations accepted by review: sub-task order by number; branch switch detected by ref (checkout_base_ref); block cause "manager" + manager_checkout_dirty event.
+- Review: OK with minor → rework 1 of 3 (9354dcb: dirty_sig only after a successful Needs you card; test for a failed triage comment). Re-review OK. Not written: "failed task creation spawns no Manager" (reviewer: not decisive).
+- Manual run (live BB, throwaway project ORT with a local bare origin): `bb orchestrator start ORT-1` without --chain → one Manager in its own worktree `orch-manager/ORT-1`; triage comment "manager · triage · research" with reason on ORT-2 and ORT-3; ORT-2 run → done, then ORT-3 run → done; both tasks in_review, epic left for the user; Manager checkout `git status` empty throughout (no false positive); bare origin has only `main` (no push). Free text from a bb project without a linked tracker project → refusal with a hint.
+- Not checked live: grill on a big sub-task (needs the user in the Manager thread), manual dirty-checkout block, --chain mismatch on an epic, re-creating orch-manager/<KEY> after a block, Managers created before the migration (fail closed by design).
+- Notes: tracker shows the triage comment author as "You"; the Manager's final message says "done" for sub-tasks that are in_review.

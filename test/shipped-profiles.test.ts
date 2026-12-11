@@ -267,6 +267,7 @@ test("no role is pending: a measured role links its results, an excluded one giv
   for (const role of roles.values()) {
     const selection = role.selection;
     expect(selection.status, role.id).not.toBe("pending");
+    if (selection.status === "pending") continue;
     if (selection.status === "excluded") {
       expect(SHIPPED[role.id]!.excluded, role.id).toBe(true);
       expect(selection.reason.length, role.id).toBeGreaterThan(0);

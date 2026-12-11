@@ -25,6 +25,7 @@ function RoleCard({ role }: { role: Role }) {
         <dt className="text-muted-foreground">selection</dt>
         <dd>
           {role.selection.status}
+          {role.selection.reason ? ` · ${role.selection.reason}` : ""}
           {role.selection.results !== null && (
             <>
               {" · "}

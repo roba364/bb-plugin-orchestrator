@@ -19,6 +19,7 @@ export const profilesViewSchema = z.discriminatedUnion("ok", [
         tools: z.array(z.string()),
         selection: z.object({
           status: z.string(),
+          reason: z.string().nullable().optional(),
           results: z.string().nullable(),
           freezeCommit: z.string().nullable(),
           runs: z.number().nullable(),
@@ -74,9 +75,12 @@ export function profilesView(result: LoadResult): ProfilesView {
         tools: role.tools,
         selection:
           role.selection.status === "pending"
-            ? { status: "pending", results: null, freezeCommit: null, runs: null }
-            : {
+            ? { status: "pending", reason: null, results: null, freezeCommit: null, runs: null }
+            : role.selection.status === "excluded"
+              ? { status: "excluded", reason: role.selection.reason, results: null, freezeCommit: null, runs: null }
+              : {
                 status: role.selection.status,
+                reason: null,
                 results: role.selection.results,
                 freezeCommit: role.selection.freeze_commit,
                 runs: role.selection.runs,

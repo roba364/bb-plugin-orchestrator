@@ -73,6 +73,20 @@ test.each(["provider", "model", "reasoning", "skills", "tools", "writes", "selec
   },
 );
 
+const EXCLUDED = (reason: string) => (text: string) => text.replace("selection:\n  status: pending", `selection:\n  status: excluded\n${reason}`);
+
+test("an excluded selection with a reason loads", () => {
+  const root = makeRoot(editProfile("scout", EXCLUDED('  reason: "not measured"')));
+  const result = loadProfiles(root);
+  if (!result.ok) throw new Error(result.errors.join("\n"));
+  expect(result.roles.get("scout")!.selection).toEqual({ status: "excluded", reason: "not measured" });
+});
+
+test.each(['  reason: ""', ""])("an excluded selection without a usable reason is refused (%j)", (reason) => {
+  expect(errorsOf(editProfile("scout", EXCLUDED(reason)))).toContain("profiles/scout.yaml: selection");
+  expect(errorsOf(editProfile("scout", EXCLUDED(reason)))).toContain("reason");
+});
+
 test("service_tier is read when present", () => {
   const root = makeRoot(editProfile("scout", (text) => `${text}service_tier: fast\n`));
   const result = loadProfiles(root);

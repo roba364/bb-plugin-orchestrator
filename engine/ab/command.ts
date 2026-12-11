@@ -1,6 +1,7 @@
 import type { PluginCliContext, PluginCliResult } from "@get-bb/plugin-sdk";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { parse } from "yaml";
 import { join } from "node:path";
 
 import type { EngineContext } from "../context";
@@ -177,6 +178,13 @@ function reportCommand(context: EngineContext, argv: string[], write: boolean): 
   return { exitCode: 0, stdout: `${renderTable(selections)}\n` };
 }
 
+function profileExcluded(root: string, role: string): boolean {
+  const file = join(root, "profiles", `${role}.yaml`);
+  if (!existsSync(file)) return false;
+  const data = parse(readFileSync(file, "utf8")) as { selection?: { status?: unknown } } | null;
+  return data?.selection?.status === "excluded";
+}
+
 function selectCommand(context: EngineContext, argv: string[]): PluginCliResult {
   const only = flagValue(argv, "--role");
   const roles: readonly string[] = only ? [only] : AB_ROLES;
@@ -185,19 +193,21 @@ function selectCommand(context: EngineContext, argv: string[]): PluginCliResult 
   if (!argv.includes("--apply")) return { exitCode: 0, stdout: `${shown}\n` };
   const loaded = loadStandConfig(context.root);
   if (!loaded.ok) return refuse(loaded.error);
-  const pending = roles.filter((role) => !selections.some((entry) => entry.role === role));
+  const excluded = roles.filter((role) => profileExcluded(context.root, role));
+  const pending = roles.filter((role) => !selections.some((entry) => entry.role === role) && !excluded.includes(role));
   if (pending.length > 0) return refuse(`${pending.join(", ")}: no control results (selection is pending); nothing is applied`);
   const plans = [];
   const errors: string[] = [];
-  for (const selection of selections) {
+  for (const selection of selections.filter((entry) => !excluded.includes(entry.role))) {
     const planned = planApply(context.root, selection, records, loaded.config.candidates);
     if (planned.ok) plans.push(planned.plan);
     else errors.push(planned.error);
   }
   if (errors.length > 0) return refuse(`${errors.join("\n")}\nnothing is applied`);
-  writeReports(context.root, selections);
+  writeReports(context.root, selections.filter((entry) => !excluded.includes(entry.role)));
   writePlans(plans);
-  return { exitCode: 0, stdout: `${shown}\napplied: ${plans.map((plan) => plan.role).join(", ")}\n` };
+  const note = excluded.length > 0 ? `excluded: ${excluded.join(", ")}\n` : "";
+  return { exitCode: 0, stdout: `${shown}\napplied: ${plans.map((plan) => plan.role).join(", ")}\n${note}` };
 }
 
 export async function runAb(context: EngineContext, argv: string[], ctx: PluginCliContext): Promise<PluginCliResult> {

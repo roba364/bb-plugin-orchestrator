@@ -64,6 +64,23 @@ test("the panel lists roles with their settings and body", async () => {
   expect(slot.container.textContent).toContain(`version ${view.version.slice(0, 7)}`);
 });
 
+test("the panel shows an excluded selection with its reason", async () => {
+  const view = shippedView();
+  if (!view.ok) throw new Error("view");
+  const shown = {
+    ...view,
+    roles: view.roles.map((role) =>
+      role.id === "scout"
+        ? { ...role, selection: { status: "excluded", reason: "no push access", results: null, freezeCommit: null, runs: null } }
+        : role,
+    ),
+  };
+  const slot = open(() => shown);
+  const scout = await slot.findByTestId("role-scout");
+  expect(scout.textContent).toContain("excluded");
+  expect(scout.textContent).toContain("no push access");
+});
+
 test("the panel shows the service tier, the tools and the selection with its results", async () => {
   const view = shippedView();
   if (!view.ok) throw new Error("view");

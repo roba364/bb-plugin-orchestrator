@@ -10,6 +10,7 @@ export type VerdictSpec = {
 
 export type Selection =
   | { status: "pending" }
+  | { status: "excluded"; reason: string }
   | { status: "selected" | "tie"; results: string; freeze_commit: string; runs: number };
 
 export type RoleDef = {
@@ -67,6 +68,7 @@ export const legacyRoleFrontmatter = roleFrontmatter.extend({
 
 export const selectionSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("pending") }),
+  z.strictObject({ status: z.literal("excluded"), reason: z.string().trim().min(1, "reason must not be empty") }),
   z.strictObject({
     status: z.enum(["selected", "tie"]),
     results: z.string().min(1),

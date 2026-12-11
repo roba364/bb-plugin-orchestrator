@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import { afterEach, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ root: "" }));
@@ -60,11 +60,21 @@ function profile(role: string) {
   return parse(readFileSync(join(state.root, "profiles", `${role}.yaml`), "utf8")) as Record<string, any>;
 }
 
+function setSelection(role: string, selection: Record<string, unknown>) {
+  const file = join(state.root, "profiles", `${role}.yaml`);
+  const data = parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  data.selection = selection;
+  writeFileSync(file, stringify(data));
+}
+
 async function stand() {
   state.root = makeStandRoot();
   roots.push(state.root);
+  for (const role of ["shipper", "watcher"]) setSelection(role, { status: "pending" });
   return activate();
 }
+
+const EXCLUDED = { status: "excluded", reason: "not measured" };
 
 test("select shows the decision table", async () => {
   const harness = await stand();
@@ -137,4 +147,29 @@ test("calibration results never count for the selection", async () => {
   const refused = await harness.runCli(["ab", "select", "--apply"], LAUNCHER);
   expect(refused.exitCode).toBe(1);
   expect(String(refused.stderr)).toContain("scout");
+});
+
+test("excluded roles do not block --apply, keep their profile and are listed as excluded", async () => {
+  const harness = await stand();
+  putAllRoles(["shipper", "watcher"]);
+  for (const role of ["shipper", "watcher"]) setSelection(role, EXCLUDED);
+  const before = readFileSync(join(state.root, "profiles/shipper.yaml"), "utf8");
+  const applied = await harness.runCli(["ab", "select", "--apply"], LAUNCHER);
+  expect(applied.exitCode, String(applied.stderr)).toBe(0);
+  expect(String(applied.stdout)).toContain("excluded: shipper, watcher");
+  expect(String(applied.stdout)).toMatch(/applied: [a-z, ]*scout/);
+  expect(String(applied.stdout)).not.toMatch(/applied: [a-z, ]*(shipper|watcher)/);
+  expect(readFileSync(join(state.root, "profiles/shipper.yaml"), "utf8")).toBe(before);
+  expect(profile("scout").selection).toMatchObject({ status: "selected" });
+});
+
+test("a pending role without results still blocks --apply next to excluded ones", async () => {
+  const harness = await stand();
+  putAllRoles(["shipper", "watcher", "scout"]);
+  setSelection("shipper", EXCLUDED);
+  const refused = await harness.runCli(["ab", "select", "--apply"], LAUNCHER);
+  expect(refused.exitCode).toBe(1);
+  expect(String(refused.stderr)).toContain("scout");
+  expect(String(refused.stderr)).toContain("watcher");
+  expect(String(refused.stderr)).not.toContain("shipper");
 });
